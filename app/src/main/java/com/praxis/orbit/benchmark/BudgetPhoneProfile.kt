@@ -25,5 +25,28 @@ data class BudgetPhoneProfile(
 
     companion object {
         val DEFAULT_4GB_CPU_ONLY = BudgetPhoneProfile()
+
+        val MIDRANGE_8GB_PROFILE = BudgetPhoneProfile(
+            profileName = "Midrange 6–8 GB+ Phone (CPU-Fast)",
+            contextSize = 2048,
+            threads = 6,
+            gpuLayers = 0,
+            temperature = 0.6f,
+            topP = 0.9f,
+            topK = 40,
+            seed = 42,
+            maxTokens = 280,
+            maxAllowedModelBytes = 2600L * 1024L * 1024L,
+            maxAllowedPeakPssMb = 2200
+        )
+
+        /**
+         * Hardware-adaptive runtime profile selector:
+         * Strictly protects <₹10k 4 GB phones with DEFAULT_4GB_CPU_ONLY while unlocking
+         * larger context windows and 4 threads on 6 GB+ devices.
+         */
+        fun selectForDeviceRam(totalRamMb: Long): BudgetPhoneProfile {
+            return if (totalRamMb >= 6000L) MIDRANGE_8GB_PROFILE else DEFAULT_4GB_CPU_ONLY
+        }
     }
 }

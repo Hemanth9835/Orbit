@@ -26,7 +26,8 @@ class AndroidNetworkMonitor(private val context: Context) : NetworkMonitor {
         val network = cm.activeNetwork ?: return NetworkType.OFFLINE
         val caps = cm.getNetworkCapabilities(network) ?: return NetworkType.OFFLINE
 
-        val hasInternet = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        val hasInternet = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
         if (!hasInternet) return NetworkType.OFFLINE
 
         val isUnmetered = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)

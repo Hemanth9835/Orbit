@@ -1,5 +1,10 @@
 package com.praxis.orbit.data
 
+import com.praxis.orbit.data.brain.BrainCommitment
+import com.praxis.orbit.data.brain.BrainCommitmentKind
+import com.praxis.orbit.data.brain.BrainDao
+import com.praxis.orbit.repository.BrainRepository
+
 interface TaskRepository {
     suspend fun saveTask(task: TaskEntity): Long
     suspend fun getAllTasks(): List<TaskEntity>
@@ -8,14 +13,63 @@ interface TaskRepository {
     suspend fun deleteAllTasks()
 }
 
-class RoomTaskRepository(private val dao: TaskDao) : TaskRepository {
-    override suspend fun saveTask(task: TaskEntity): Long = dao.insertTask(task)
-    override suspend fun getAllTasks(): List<TaskEntity> = dao.getAllTasks()
+/**
+ * Brain v9 TaskRepository backed directly by the unified `commitments` table in [BrainDao].
+ * Automatically links newly saved tasks to matching Goal/Person entities in `brain_entities`!
+ */
+class RoomTaskRepository(private val brainDao: BrainDao) : TaskRepository {
+
+    override suspend fun saveTask(task: TaskEntity): Long {
+        val norm = BrainRepository.normalizeKey(task.title)
+        val linkedEntityId = brainDao.findActiveEntityByTitle(norm)?.id
+        val kind = when (task.actionType) {
+            "ALARM" -> BrainCommitmentKind.ALARM
+            "CALENDAR_EVENT" -> BrainCommitmentKind.CALENDAR
+            else -> BrainCommitmentKind.REMINDER
+        }
+        return brainDao.insertCommitment(
+            BrainCommitment(
+                entityId = linkedEntityId,
+                title = task.title,
+                normalizedTitle = norm,
+                kind = kind,
+                dueDateIso = task.dateIso,
+                startTime = task.startTime,
+                durationMinutes = task.durationMinutes,
+                status = task.status,
+                calendarEventId = task.sourceCalendarEventId,
+                conflictStatus = task.conflictStatus,
+                createdAt = task.createdAtEpochMs,
+                updatedAt = task.createdAtEpochMs
+            )
+        )
+    }
+
+    override suspend fun getAllTasks(): List<TaskEntity> =
+        brainDao.getAllCommitments().map { it.toTaskEntity() }
+
     override suspend fun getCommittedTasksForDate(dateIso: String): List<TaskEntity> =
-        dao.getCommittedTasksForDate(dateIso)
+        brainDao.getCommitmentsForDate(dateIso).map { it.toTaskEntity() }
 
     override suspend fun updateTaskStatus(taskId: Long, status: String) =
-        dao.updateStatus(taskId, status)
+        brainDao.updateCommitmentStatus(taskId, status)
 
-    override suspend fun deleteAllTasks() = dao.deleteAllTasks()
+    override suspend fun deleteAllTasks() = brainDao.deleteAllCommitments()
+
+    private fun BrainCommitment.toTaskEntity(): TaskEntity = TaskEntity(
+        id = id,
+        title = title,
+        dateIso = dueDateIso,
+        startTime = startTime,
+        durationMinutes = durationMinutes,
+        actionType = when (kind) {
+            BrainCommitmentKind.ALARM -> "ALARM"
+            BrainCommitmentKind.CALENDAR -> "CALENDAR_EVENT"
+            else -> "TASK_ONLY"
+        },
+        status = status,
+        createdAtEpochMs = createdAt,
+        sourceCalendarEventId = calendarEventId,
+        conflictStatus = conflictStatus
+    )
 }

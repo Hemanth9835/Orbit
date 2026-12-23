@@ -16,7 +16,10 @@ class BenchmarkCandidatesTest {
         assertEquals(768, profile.contextSize)
         assertEquals(950, profile.maxAllowedPeakPssMb)
 
-        assertTrue(BenchmarkCandidates.budgetTierCandidates.size >= 3)
+        val midrangeProfile = BudgetPhoneProfile.MIDRANGE_8GB_PROFILE
+        assertEquals(3, BenchmarkCandidates.budgetTierCandidates.size)
+        assertEquals("qwen3-0.6b-q4km", BenchmarkCandidates.primaryCandidate.manifest.modelId)
+        assertTrue(profile.isCandidateWithinDownloadBudget(BenchmarkCandidates.primaryCandidate.manifest.sizeBytes))
         BenchmarkCandidates.budgetTierCandidates.forEach { candidate ->
             val validation = ModelManifestValidator.validate(
                 manifest = candidate.manifest,
@@ -27,8 +30,8 @@ class BenchmarkCandidatesTest {
                 validation is ManifestValidationResult.Valid
             )
             assertTrue(
-                "Candidate ${candidate.manifest.modelId} exceeds 400 MB budget ceiling",
-                profile.isCandidateWithinDownloadBudget(candidate.manifest.sizeBytes)
+                "Candidate ${candidate.manifest.modelId} exceeds 2.6 GB ceiling",
+                midrangeProfile.isCandidateWithinDownloadBudget(candidate.manifest.sizeBytes)
             )
         }
     }

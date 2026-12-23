@@ -1,0 +1,520 @@
+package com.praxis.orbit.memory
+
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
+
+enum class KbSource {
+    VOICE, WHATSAPP, CALENDAR, GALLERY, VAULT, CALL, NOTIFICATION, SYSTEM
+}
+
+enum class KbEntityType {
+    PERSON, PLACE, DOC, GOAL, EVENT, TOPIC
+}
+
+enum class KbRelType {
+    EXPIRES_ON, VISITED_AT, SENT_BY, SCHEDULED_AT, OWNS_DOC, RELATED_TO, PREFERS, DEPENDS_ON
+}
+
+enum class KbEdgeStatus {
+    OPEN, DONE, EXPIRED
+}
+
+enum class KbRecurrenceType {
+    ONCE, DAILY, WEEKLY, HABIT
+}
+
+enum class KbNotificationPolicy {
+    FIRE_ONCE_AT_DUE, REPEAT_ON_SCHEDULE, SILENT_CONTEXT
+}
+
+data class KbEpisodicEvent(
+    val id: String,
+    val tsMs: Long,
+    val source: KbSource,
+    val rawText: String,
+    val entityIds: List<String>,
+    val ttlDays: Int = 90
+)
+
+data class KbEntity(
+    val id: String,
+    val type: KbEntityType,
+    val canonicalName: String,
+    val aliases: Set<String> = emptySet(),
+    val importance: Double = 1.0,
+    val lastSeenMs: Long = System.currentTimeMillis()
+)
+
+data class KbEdge(
+    val id: String,
+    val srcId: String,
+    val rel: KbRelType,
+    val dstLabel: String,
+    val dstId: String? = null,
+    val status: KbEdgeStatus = KbEdgeStatus.OPEN,
+    val validFromMs: Long = 0L,
+    val validToMs: Long = Long.MAX_VALUE,
+    val weight: Double = 1.0,
+    val evidenceRef: String = "",
+    val updatedAtMs: Long = System.currentTimeMillis(),
+    val recurrence: KbRecurrenceType = KbRecurrenceType.ONCE,
+    val notificationPolicy: KbNotificationPolicy = KbNotificationPolicy.FIRE_ONCE_AT_DUE,
+    val parentEdgeId: String? = null,
+    val createdAtMs: Long = updatedAtMs
+)
+
+/**
+ * Edge-First Knowledge Base v2:
+ * - Tier A: Append-only Episodic Event Log
+ * - Tier B: Canonical Entity + Temporal Edge Graph (OPEN / DONE / EXPIRED)
+ * - Tier C: Fast lexical + alias + 1-hop sub-graph compiler (strictly <= 180 tokens)
+ * - Nightly sleep-time consolidator (dedup, contradiction resolution, decay)
+ */
+class KbV2Engine(private val storageFile: File? = null) {
+
+    companion object {
+        @Volatile
+        private var sharedInstance: KbV2Engine? = null
+
+        fun shared(context: Context): KbV2Engine {
+            return sharedInstance ?: synchronized(this) {
+                sharedInstance ?: KbV2Engine(
+                    File(context.applicationContext.filesDir, "orbit_kb_v2.json")
+                ).also {
+                    it.loadFromDisk()
+                    sharedInstance = it
+                }
+            }
+        }
+
+        const val MAX_SUBGRAPH_TOKENS = 180
+        const val MAX_SUBGRAPH_CHARS = 720
+        private val TIME_FMT = DateTimeFormatter.ofPattern("EEE hh:mm a", Locale.US)
+
+        private val STOPWORDS = setOf(
+            "the", "and", "for", "with", "from", "that", "this", "what", "when", "where",
+            "which", "who", "how", "are", "was", "were", "have", "has", "had", "will",
+            "would", "could", "should", "can", "you", "your", "my", "me", "about", "into",
+            "there", "here", "just", "now", "please", "tell", "show", "find", "check", "give"
+        )
+    }
+
+    private val entities = ConcurrentHashMap<String, KbEntity>()
+    private val edges = ConcurrentHashMap<String, KbEdge>()
+    private val episodicLog = CopyOnWriteArrayList<KbEpisodicEvent>()
+
+    fun clearForTest() {
+        entities.clear()
+        edges.clear()
+        episodicLog.clear()
+    }
+
+    fun entityCount(): Int = entities.size
+    fun edgeCount(): Int = edges.size
+    fun episodicCount(): Int = episodicLog.size
+
+    fun upsertEntity(
+        type: KbEntityType,
+        canonicalName: String,
+        aliases: Set<String> = emptySet(),
+        importance: Double = 1.0,
+        nowMs: Long = System.currentTimeMillis()
+    ): KbEntity {
+        val cleanName = canonicalName.trim()
+        require(cleanName.isNotEmpty()) { "Entity canonicalName must not be blank" }
+        val normalizedKey = normalizeKey(cleanName)
+
+        // Match existing canonical or alias of same type
+        val existing = entities.values.firstOrNull { e ->
+            e.type == type && (
+                normalizeKey(e.canonicalName) == normalizedKey ||
+                    e.aliases.any { normalizeKey(it) == normalizedKey } ||
+                    aliases.any { a -> normalizeKey(a) == normalizeKey(e.canonicalName) }
+                )
+        }
+        val mergedAliases = (existing?.aliases.orEmpty() + aliases + cleanName)
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && !it.equals(existing?.canonicalName ?: cleanName, ignoreCase = true) }
+            .toSet()
+
+        val updated = if (existing != null) {
+            existing.copy(
+                aliases = mergedAliases,
+                importance = maxOf(existing.importance, importance),
+                lastSeenMs = maxOf(existing.lastSeenMs, nowMs)
+            )
+        } else {
+            KbEntity(
+                id = "${type.name.lowercase(Locale.ROOT)}_${normalizedKey.take(24)}_${UUID.randomUUID().toString().take(6)}",
+                type = type,
+                canonicalName = cleanName,
+                aliases = mergedAliases,
+                importance = importance,
+                lastSeenMs = nowMs
+            )
+        }
+        entities[updated.id] = updated
+        return updated
+    }
+
+    fun upsertEdge(
+        srcId: String,
+        rel: KbRelType,
+        dstLabel: String,
+        dstId: String? = null,
+        status: KbEdgeStatus = KbEdgeStatus.OPEN,
+        validFromMs: Long = 0L,
+        validToMs: Long = Long.MAX_VALUE,
+        weight: Double = 1.0,
+        evidenceRef: String = "",
+        nowMs: Long = System.currentTimeMillis(),
+        expirePriorSameRel: Boolean = false,
+        recurrence: KbRecurrenceType = KbRecurrenceType.ONCE,
+        notificationPolicy: KbNotificationPolicy = KbNotificationPolicy.FIRE_ONCE_AT_DUE,
+        parentEdgeId: String? = null
+    ): KbEdge {
+        if (expirePriorSameRel) {
+            edges.values.filter {
+                it.srcId == srcId && it.rel == rel && it.status == KbEdgeStatus.OPEN
+            }.forEach { old ->
+                edges[old.id] = old.copy(status = KbEdgeStatus.EXPIRED, updatedAtMs = nowMs)
+            }
+        }
+        val existing = edges.values.firstOrNull {
+            it.srcId == srcId && it.rel == rel && it.dstLabel.equals(dstLabel.trim(), ignoreCase = true)
+        }
+        val edge = if (existing != null) {
+            existing.copy(
+                dstId = dstId ?: existing.dstId,
+                status = status,
+                validFromMs = if (validFromMs > 0L) validFromMs else existing.validFromMs,
+                validToMs = validToMs,
+                weight = maxOf(existing.weight, weight),
+                evidenceRef = evidenceRef.ifBlank { existing.evidenceRef },
+                updatedAtMs = nowMs,
+                recurrence = recurrence,
+                notificationPolicy = notificationPolicy,
+                parentEdgeId = parentEdgeId ?: existing.parentEdgeId
+            )
+        } else {
+            KbEdge(
+                id = "edge_${UUID.randomUUID().toString().take(8)}",
+                srcId = srcId,
+                rel = rel,
+                dstLabel = dstLabel.trim(),
+                dstId = dstId,
+                status = status,
+                validFromMs = validFromMs,
+                validToMs = validToMs,
+                weight = weight,
+                evidenceRef = evidenceRef,
+                updatedAtMs = nowMs,
+                recurrence = recurrence,
+                notificationPolicy = notificationPolicy,
+                parentEdgeId = parentEdgeId,
+                createdAtMs = nowMs
+            )
+        }
+        edges[edge.id] = edge
+        return edge
+    }
+
+    fun markEdgeStatus(edgeId: String, status: KbEdgeStatus, nowMs: Long = System.currentTimeMillis()) {
+        edges[edgeId]?.let { cur ->
+            edges[edgeId] = cur.copy(status = status, updatedAtMs = nowMs)
+            if (status == KbEdgeStatus.DONE || status == KbEdgeStatus.EXPIRED) {
+                expireChildrenOf(edgeId, nowMs)
+            }
+        }
+    }
+
+    private fun expireChildrenOf(parentId: String, nowMs: Long) {
+        edges.values.filter { it.parentEdgeId == parentId && it.status == KbEdgeStatus.OPEN }
+            .forEach { child ->
+                edges[child.id] = child.copy(status = KbEdgeStatus.EXPIRED, updatedAtMs = nowMs)
+            }
+    }
+
+    /**
+     * Auto-expires past-due ONCE edges and any OPEN child edges whose parentEvent/parentEdgeId
+     * is already DONE or EXPIRED (e.g., "buy bouquet" auto-expires once "meet Isha" passes).
+     */
+    fun expirePastDue(nowMs: Long = System.currentTimeMillis()): Int {
+        var expired = 0
+        for (edge in edges.values) {
+            if (edge.status != KbEdgeStatus.OPEN) continue
+            val pastDueOnce = edge.recurrence == KbRecurrenceType.ONCE && edge.validToMs < nowMs
+            val parentClosed = edge.parentEdgeId?.let { pid ->
+                val p = edges[pid]
+                p != null && (p.status == KbEdgeStatus.DONE || p.status == KbEdgeStatus.EXPIRED)
+            } == true
+            if (pastDueOnce || parentClosed) {
+                edges[edge.id] = edge.copy(status = KbEdgeStatus.EXPIRED, updatedAtMs = nowMs)
+                expired++
+            }
+        }
+        return expired
+    }
+
+    fun markMatchingEdgesDone(query: String, nowMs: Long = System.currentTimeMillis()): Int {
+        val tokens = tokenize(query)
+        if (tokens.isEmpty()) return 0
+        var count = 0
+        for (edge in edges.values) {
+            if (edge.status != KbEdgeStatus.OPEN) continue
+            val srcName = entities[edge.srcId]?.canonicalName.orEmpty()
+            val hay = "$srcName ${edge.dstLabel}".lowercase(Locale.ROOT)
+            if (tokens.any { hay.contains(it) }) {
+                edges[edge.id] = edge.copy(status = KbEdgeStatus.DONE, updatedAtMs = nowMs)
+                count++
+            }
+        }
+        return count
+    }
+
+    fun ingestEpisodic(
+        source: KbSource,
+        rawText: String,
+        entityIds: List<String> = emptyList(),
+        nowMs: Long = System.currentTimeMillis(),
+        ttlDays: Int = 90
+    ): KbEpisodicEvent {
+        val ev = KbEpisodicEvent(
+            id = "ep_${UUID.randomUUID().toString().take(8)}",
+            tsMs = nowMs,
+            source = source,
+            rawText = rawText.trim(),
+            entityIds = entityIds.distinct(),
+            ttlDays = ttlDays
+        )
+        episodicLog.add(ev)
+        if (episodicLog.size > 1200) {
+            while (episodicLog.size > 1000) episodicLog.removeAt(0)
+        }
+        return ev
+    }
+
+    /**
+     * Query-time sub-graph compiler (< 20 ms, strictly <= 180 tokens):
+     * 1. Scores canonical entities via lexical + alias overlap
+     * 2. Walks 1-hop typed edges filtered by temporal validity & OPEN/DONE state
+     * 3. Emits compact [NOW] [FACTS] [OPEN] micro-pack
+     */
+    fun compileSubGraph(
+        query: String,
+        nowMs: Long = System.currentTimeMillis(),
+        includeHistory: Boolean = false
+    ): String {
+        val qTokens = tokenize(query)
+        val wantsDone = includeHistory || Regex(
+            """\b(?:done|completed|finished|paid|past|history|earlier|already)\b""",
+            RegexOption.IGNORE_CASE
+        ).containsMatchIn(query)
+
+        val scoredEntities = entities.values.map { entity ->
+            val nameTokens = tokenize(entity.canonicalName)
+            val aliasTokens = entity.aliases.flatMap { tokenize(it) }.toSet()
+            val exactOverlap = qTokens.count { it in nameTokens }
+            val aliasOverlap = qTokens.count { it in aliasTokens }
+            val substringHit = qTokens.any { qt ->
+                qt.length >= 4 && (
+                    entity.canonicalName.contains(qt, ignoreCase = true) ||
+                        entity.aliases.any { it.contains(qt, ignoreCase = true) }
+                    )
+            }
+            val score = (exactOverlap * 3.0) + (aliasOverlap * 2.2) +
+                (if (substringHit) 1.5 else 0.0) + (entity.importance * 0.15)
+            entity to score
+        }.filter { it.second >= 1.5 }
+            .sortedByDescending { it.second }
+            .take(4)
+            .map { it.first }
+
+        val anchorIds = scoredEntities.map { it.id }.toSet()
+
+        val candidateEdges = edges.values.filter { edge ->
+            val statusOk = when (edge.status) {
+                KbEdgeStatus.OPEN -> edge.validToMs >= nowMs
+                KbEdgeStatus.DONE -> wantsDone
+                KbEdgeStatus.EXPIRED -> false
+            }
+            if (!statusOk) return@filter false
+            if (anchorIds.isNotEmpty()) {
+                edge.srcId in anchorIds || (edge.dstId != null && edge.dstId in anchorIds)
+            } else {
+                // Fallback: match edge label directly if no entity anchor hit
+                val labelLow = edge.dstLabel.lowercase(Locale.ROOT)
+                qTokens.any { it.length >= 3 && labelLow.contains(it) }
+            }
+        }.sortedByDescending { edge ->
+            val ageMs = (nowMs - edge.updatedAtMs).coerceAtLeast(0L)
+            val recencyBoost = when {
+                ageMs < 2 * 3_600_000L -> 2.0
+                ageMs < 24 * 3_600_000L -> 1.2
+                ageMs < 72 * 3_600_000L -> 0.4
+                ageMs > 14 * 86_400_000L -> -0.5
+                else -> 0.0
+            }
+            val openBoost = if (edge.status == KbEdgeStatus.OPEN) 0.8 else 0.0
+            edge.weight + recencyBoost + openBoost
+        }.take(6)
+
+        if (scoredEntities.isEmpty() && candidateEdges.isEmpty()) return ""
+
+        val nowLabel = TIME_FMT.format(Instant.ofEpochMilli(nowMs).atZone(ZoneId.systemDefault()))
+        val facts = mutableListOf<String>()
+        val openLoops = mutableListOf<String>()
+
+        for (edge in candidateEdges) {
+            val src = entities[edge.srcId]?.canonicalName ?: continue
+            val line = "$src ${edge.rel.name} ${edge.dstLabel}"
+            if (edge.rel == KbRelType.SCHEDULED_AT || edge.status == KbEdgeStatus.OPEN && edge.rel == KbRelType.EXPIRES_ON) {
+                openLoops += line
+            } else {
+                facts += line
+            }
+        }
+
+        val sb = StringBuilder()
+        sb.append("[NOW] ").append(nowLabel)
+        if (facts.isNotEmpty()) {
+            sb.append("\n[FACTS] ").append(facts.distinct().joinToString("; "))
+        }
+        if (openLoops.isNotEmpty()) {
+            sb.append("\n[OPEN] ").append(openLoops.distinct().joinToString("; "))
+        }
+        return sb.toString().take(MAX_SUBGRAPH_CHARS).trim()
+    }
+
+    /**
+     * Nightly sleep-time consolidator:
+     * - Merges duplicate entities sharing canonical/alias keys
+     * - Expires past-due edges
+     * - Decays unreferenced weights & prunes expired episodic events
+     */
+    fun consolidateNightly(nowMs: Long = System.currentTimeMillis()): Int {
+        var changes = 0
+        // 1. Expire edges past validToMs
+        for (edge in edges.values) {
+            if (edge.status == KbEdgeStatus.OPEN && edge.validToMs < nowMs) {
+                edges[edge.id] = edge.copy(status = KbEdgeStatus.EXPIRED, updatedAtMs = nowMs)
+                changes++
+            } else if (edge.status == KbEdgeStatus.OPEN && (nowMs - edge.updatedAtMs) > 14L * 86_400_000L) {
+                edges[edge.id] = edge.copy(weight = (edge.weight * 0.9).coerceAtLeast(0.1))
+            }
+        }
+        // 2. Prune expired episodic events
+        val before = episodicLog.size
+        episodicLog.removeIf { ev ->
+            (nowMs - ev.tsMs) > ev.ttlDays.toLong() * 86_400_000L
+        }
+        changes += (before - episodicLog.size).coerceAtLeast(0)
+        saveToDisk()
+        return changes
+    }
+
+    fun saveToDisk() {
+        val file = storageFile ?: return
+        runCatching {
+            file.parentFile?.mkdirs()
+            val root = JSONObject()
+            val entArr = JSONArray()
+            entities.values.forEach { e ->
+                entArr.put(
+                    JSONObject().apply {
+                        put("id", e.id)
+                        put("type", e.type.name)
+                        put("name", e.canonicalName)
+                        put("aliases", JSONArray(e.aliases.toList()))
+                        put("imp", e.importance)
+                        put("seen", e.lastSeenMs)
+                    }
+                )
+            }
+            val edgeArr = JSONArray()
+            edges.values.forEach { ed ->
+                edgeArr.put(
+                    JSONObject().apply {
+                        put("id", ed.id)
+                        put("src", ed.srcId)
+                        put("rel", ed.rel.name)
+                        put("dstLabel", ed.dstLabel)
+                        put("dstId", ed.dstId ?: "")
+                        put("status", ed.status.name)
+                        put("from", ed.validFromMs)
+                        put("to", ed.validToMs)
+                        put("w", ed.weight)
+                        put("ev", ed.evidenceRef)
+                        put("upd", ed.updatedAtMs)
+                    }
+                )
+            }
+            root.put("entities", entArr)
+            root.put("edges", edgeArr)
+            file.writeText(root.toString())
+        }
+    }
+
+    fun loadFromDisk() {
+        val file = storageFile ?: return
+        if (!file.exists()) return
+        runCatching {
+            val root = JSONObject(file.readText())
+            val entArr = root.optJSONArray("entities") ?: JSONArray()
+            for (i in 0 until entArr.length()) {
+                val o = entArr.getJSONObject(i)
+                val aliasesJson = o.optJSONArray("aliases") ?: JSONArray()
+                val aliasSet = buildSet {
+                    for (j in 0 until aliasesJson.length()) add(aliasesJson.getString(j))
+                }
+                val e = KbEntity(
+                    id = o.getString("id"),
+                    type = KbEntityType.valueOf(o.getString("type")),
+                    canonicalName = o.getString("name"),
+                    aliases = aliasSet,
+                    importance = o.optDouble("imp", 1.0),
+                    lastSeenMs = o.optLong("seen", 0L)
+                )
+                entities[e.id] = e
+            }
+            val edgeArr = root.optJSONArray("edges") ?: JSONArray()
+            for (i in 0 until edgeArr.length()) {
+                val o = edgeArr.getJSONObject(i)
+                val ed = KbEdge(
+                    id = o.getString("id"),
+                    srcId = o.getString("src"),
+                    rel = KbRelType.valueOf(o.getString("rel")),
+                    dstLabel = o.getString("dstLabel"),
+                    dstId = o.optString("dstId").takeIf { it.isNotBlank() },
+                    status = KbEdgeStatus.valueOf(o.getString("status")),
+                    validFromMs = o.optLong("from", 0L),
+                    validToMs = o.optLong("to", Long.MAX_VALUE),
+                    weight = o.optDouble("w", 1.0),
+                    evidenceRef = o.optString("ev", ""),
+                    updatedAtMs = o.optLong("upd", 0L)
+                )
+                edges[ed.id] = ed
+            }
+        }
+    }
+
+    private fun normalizeKey(raw: String): String = raw
+        .lowercase(Locale.ROOT)
+        .replace(Regex("""[^a-z0-9]+"""), "_")
+        .trim('_')
+
+    private fun tokenize(raw: String): Set<String> = raw
+        .lowercase(Locale.ROOT)
+        .split(Regex("""[^a-z0-9]+"""))
+        .filter { it.length >= 2 && it !in STOPWORDS }
+        .toSet()
+}

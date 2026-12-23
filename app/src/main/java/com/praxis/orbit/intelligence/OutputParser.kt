@@ -25,11 +25,12 @@ object OutputParser {
     private val TIME_24H_REGEX = Regex("""^([01]\d|2[0-3]):([0-5]\d)$""")
 
     fun parse(rawOutput: String, originalInput: String): OutputParseResult {
-        val cleanedJson = extractJsonObject(rawOutput)
+        val extracted = extractJsonObject(rawOutput)
             ?: return OutputParseResult.Invalid(
                 reason = "No JSON object found in model output.",
                 rawSnippet = rawOutput.take(160)
             )
+        val cleanedJson = repairCommonSmallModelJson(extracted)
 
         val root = runCatching { JSONObject(cleanedJson) }.getOrElse { ex ->
             return OutputParseResult.Invalid(
@@ -62,7 +63,7 @@ object OutputParser {
             )
         }
 
-        val parsedTasks = parseTasks(tasksJson) ?: return OutputParseResult.Invalid(
+        val parsedTasks = parseTasks(tasksJson, originalInput) ?: return OutputParseResult.Invalid(
             reason = "Invalid task item fields in 'tasks' array.",
             rawSnippet = cleanedJson.take(160)
         )
@@ -101,7 +102,7 @@ object OutputParser {
         return text.substring(firstBrace, lastBrace + 1)
     }
 
-    private fun parseTasks(array: JSONArray): List<ExtractedTask>? {
+    private fun parseTasks(array: JSONArray, originalInput: String = ""): List<ExtractedTask>? {
         val result = mutableListOf<ExtractedTask>()
         for (i in 0 until array.length()) {
             val obj = array.optJSONObject(i) ?: return null
@@ -111,7 +112,14 @@ object OutputParser {
             val rawDate = optNullableString(obj, "raw_date_text")?.take(60)
             val startTimeRaw = optNullableString(obj, "start_time")
             val startTime = if (startTimeRaw != null) {
-                normalizeTime(startTimeRaw) ?: return null
+                val base24 = normalizeTime(startTimeRaw) ?: return null
+                val parsedLocal = runCatching { java.time.LocalTime.parse(base24) }.getOrNull()
+                if (parsedLocal != null && originalInput.isNotBlank()) {
+                    DateTimeResolver.reconcileAmPmWithHint(parsedLocal, originalInput)
+                        .let { String.format(Locale.ROOT, "%02d:%02d", it.hour, it.minute) }
+                } else {
+                    base24
+                }
             } else {
                 null
             }
@@ -168,6 +176,14 @@ object OutputParser {
         if (!obj.has(key) || obj.isNull(key)) return null
         val value = obj.optString(key, "").trim()
         return if (value.isEmpty() || value.equals("null", ignoreCase = true)) null else value
+    }
+
+    private fun repairCommonSmallModelJson(json: String): String {
+        return json
+            .replace(Regex("```json\\s*", RegexOption.IGNORE_CASE), "")
+            .replace("```", "")
+            .replace(Regex(",\\s*([}\\]])"), "$1")
+            .trim()
     }
 
     private fun computeMissingInformation(

@@ -1,6 +1,5 @@
 package com.praxis.orbit.models
 
-import com.praxis.orbit.benchmark.BenchmarkRunState
 import com.praxis.orbit.modelmanager.ModelInstallState
 import com.praxis.orbit.orchestrator.ProposedTaskAction
 
@@ -27,9 +26,11 @@ enum class VoiceRecognitionState {
 }
 
 sealed interface OrbitScreen {
+    data object Onboarding : OrbitScreen
     data object Home : OrbitScreen
+    data object BrainPrivacy : OrbitScreen
     data object TaskPreview : OrbitScreen
-    data object ModelSetup : OrbitScreen
+    data object Call : OrbitScreen
 }
 
 /**
@@ -40,6 +41,8 @@ data class AppState(
     val inputMode: InputMode = InputMode.TEXT,
     val inputText: String = "",
     val partialTranscript: String = "",
+    val lastFinalAlternatives: List<String> = emptyList(),
+    val lastFinalConfidence: Float? = null,
     val voiceState: VoiceRecognitionState = VoiceRecognitionState.IDLE,
     val voiceStatusMessage: String? = null,
     val micPermissionGranted: Boolean = false,
@@ -47,16 +50,35 @@ data class AppState(
     val modelStatus: ModelStatus = ModelStatus.NOT_INSTALLED,
     val activeEngineName: String = "Mock SLM Engine (M1 Preview)",
     val modelInstallState: ModelInstallState? = null,
-    val selectedCandidateId: String? = null,
-    val benchmarkState: BenchmarkRunState = BenchmarkRunState.Idle,
+    val selectedCandidateId: String? = "gemma3-1b-it-q4km",
     val allowMeteredDownload: Boolean = false,
     val showDeleteModelConfirm: Boolean = false,
-    val showModelInfoDialog: Boolean = false,
     val isUnderstanding: Boolean = false,
     val lastTaskResponse: TaskResponse? = null,
     val proposedActions: List<ProposedTaskAction> = emptyList(),
     val actionStatusMessage: String? = null,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val isVaultLocked: Boolean = false,
+    val biometricLockEnabled: Boolean = false,
+    val vaultLockError: String? = null,
+    val byokEnabled: Boolean = false,
+    val byokKeySaved: Boolean = false,
+    val liteRtTaskReady: Boolean = false,
+    val sherpaAsrReady: Boolean = false,
+    val hybridStatusMessage: String? = null,
+    val brainSyncProgressPct: Int? = null,
+    val brainSyncStatusText: String? = null,
+    val allowBrainSyncOnCellular: Boolean = false,
+    val userName: String = "Friend",
+    val hasCompletedOnboarding: Boolean = true,
+    val strictOfflineMode: Boolean = false,
+    val voiceAmplitude: Float = 0f,
+    val scheduledCallsEnabled: Boolean = false,
+    val morningCallHour: Int = 8,
+    val morningCallMinute: Int = 30,
+    val preferredBackend: String = "GPU",
+    val speculativeDecodingEnabled: Boolean = false,
+    val preferredModelTier: String = "E2B_GPU"
 ) {
     /**
      * Live preview text shown to the user before submitting for task extraction.

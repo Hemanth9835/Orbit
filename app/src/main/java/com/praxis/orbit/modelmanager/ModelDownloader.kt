@@ -1,5 +1,10 @@
 package com.praxis.orbit.modelmanager
 
+import com.praxis.orbit.security.FirewallDecision
+import com.praxis.orbit.security.NetworkEgressBlockedException
+import com.praxis.orbit.security.NetworkEgressFirewall
+import com.praxis.orbit.security.NetworkEgressInterceptor
+import com.praxis.orbit.security.NetworkPolicyMode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -31,11 +36,11 @@ sealed interface DownloadOutcome {
 }
 
 /**
- * OkHttp-based HTTPS model downloader supporting HTTP Range resume, progress updates,
- * immediate cancellation, and bounded retries on transient I/O errors.
+ * OkHttp-based HTTPS model downloader supporting HTTP Range resume, throttled progress updates,
+ * immediate cancellation, max-byte overflow protection, and socket-level redirect firewall enforcement.
  */
 class ModelDownloader(
-    private val client: OkHttpClient = defaultClient(),
+    private val client: OkHttpClient? = null,
     private val maxRetries: Int = 2,
     private val retryDelayMillis: Long = 1000L,
     private val allowLoopbackHttpForTests: Boolean = false
@@ -47,6 +52,32 @@ class ModelDownloader(
     @Volatile
     private var cancelRequested: Boolean = false
 
+    @Volatile
+    private var activePolicyMode: NetworkPolicyMode = NetworkPolicyMode.MODEL_DOWNLOAD_ONLY
+
+    private val httpClient: OkHttpClient by lazy {
+        val base = client ?: defaultClient(
+            policyModeProvider = { activePolicyMode },
+            allowLoopbackForTests = allowLoopbackHttpForTests
+        )
+        // Always ensure NetworkEgressInterceptor is installed on BOTH application and network chains
+        // (blocks initial requests before DNS and blocks 3xx redirect Location headers before follow-up DNS/TCP)
+        val hasAppInterceptor = base.interceptors.any { it is NetworkEgressInterceptor }
+        val hasNetInterceptor = base.networkInterceptors.any { it is NetworkEgressInterceptor }
+        if (hasAppInterceptor && hasNetInterceptor) {
+            base
+        } else {
+            val interceptor = NetworkEgressInterceptor(
+                policyModeProvider = { activePolicyMode },
+                allowLoopbackForTests = allowLoopbackHttpForTests
+            )
+            base.newBuilder().apply {
+                if (!hasAppInterceptor) addInterceptor(interceptor)
+                if (!hasNetInterceptor) addNetworkInterceptor(interceptor)
+            }.build()
+        }
+    }
+
     fun cancelActiveDownload() {
         cancelRequested = true
         activeCall?.cancel()
@@ -55,9 +86,25 @@ class ModelDownloader(
     suspend fun download(
         manifest: ModelManifest,
         partialFile: File,
+        networkPolicyMode: NetworkPolicyMode = NetworkPolicyMode.MODEL_DOWNLOAD_ONLY,
         onProgress: (DownloadProgress) -> Unit
     ): DownloadOutcome {
         cancelRequested = false
+        activePolicyMode = networkPolicyMode
+        val firewallDecision = NetworkEgressFirewall.evaluateOutboundRequest(
+            url = manifest.downloadUrl,
+            method = "GET",
+            hasBody = false,
+            mode = networkPolicyMode,
+            allowLoopbackForTests = allowLoopbackHttpForTests
+        )
+        if (firewallDecision is FirewallDecision.Blocked) {
+            return DownloadOutcome.Failed(
+                reason = firewallDecision.reason,
+                partialBytes = partialFile.takeIf { it.exists() }?.length() ?: 0L,
+                retryable = false
+            )
+        }
         if (!ModelManifestValidator.isAllowedDownloadUrl(manifest.downloadUrl, allowLoopbackHttpForTests)) {
             return DownloadOutcome.Failed(
                 reason = "Blocked non-HTTPS model download URL.",
@@ -83,6 +130,12 @@ class ModelDownloader(
                 if (result != null) return result
             } catch (ce: CancellationException) {
                 throw ce
+            } catch (blocked: NetworkEgressBlockedException) {
+                return DownloadOutcome.Failed(
+                    reason = blocked.message ?: "Blocked by NetworkEgressFirewall.",
+                    partialBytes = partialFile.takeIf { it.exists() }?.length() ?: 0L,
+                    retryable = false
+                )
             } catch (io: IOException) {
                 if (cancelRequested) {
                     return DownloadOutcome.Cancelled(partialFile.takeIf { it.exists() }?.length() ?: 0L)
@@ -123,7 +176,7 @@ class ModelDownloader(
             requestBuilder.header("Range", "bytes=$currentOffset-")
         }
 
-        val call = client.newCall(requestBuilder.build())
+        val call = httpClient.newCall(requestBuilder.build())
         activeCall = call
 
         call.execute().use { response ->
@@ -147,6 +200,8 @@ class ModelDownloader(
             val isResumedAppend = (code == 206 && currentOffset > 0L)
             var totalDownloaded = if (isResumedAppend) currentOffset else 0L
             val expectedTotal = manifest.sizeBytes
+            var lastEmitMs = 0L
+            var lastEmitPct = -1
 
             partialFile.parentFile?.mkdirs()
             onProgress(DownloadProgress(totalDownloaded, expectedTotal, attempt))
@@ -162,9 +217,29 @@ class ModelDownloader(
                         coroutineContext.ensureActive()
                         val read = input.read(buffer)
                         if (read == -1) break
+                        if (totalDownloaded + read > expectedTotal) {
+                            output.flush()
+                            output.close()
+                            partialFile.delete()
+                            return@withContext DownloadOutcome.Failed(
+                                reason = "Download exceeded manifest size limit (${expectedTotal} bytes); aborted for safety.",
+                                partialBytes = 0L,
+                                retryable = false
+                            )
+                        }
                         output.write(buffer, 0, read)
                         totalDownloaded += read
-                        onProgress(DownloadProgress(totalDownloaded, expectedTotal, attempt))
+
+                        val nowMs = System.currentTimeMillis()
+                        val pct = if (expectedTotal > 0L) ((totalDownloaded * 100L) / expectedTotal).toInt() else 0
+                        if (totalDownloaded >= expectedTotal ||
+                            pct > lastEmitPct ||
+                            (nowMs - lastEmitMs) >= PROGRESS_THROTTLE_MS
+                        ) {
+                            lastEmitMs = nowMs
+                            lastEmitPct = pct
+                            onProgress(DownloadProgress(totalDownloaded, expectedTotal, attempt))
+                        }
                     }
                     output.flush()
                 }
@@ -182,14 +257,24 @@ class ModelDownloader(
 
     companion object {
         private const val DOWNLOAD_BUFFER_BYTES = 32 * 1024
+        private const val PROGRESS_THROTTLE_MS = 200L
 
-        fun defaultClient(): OkHttpClient {
+        fun defaultClient(
+            policyModeProvider: () -> NetworkPolicyMode = { NetworkPolicyMode.MODEL_DOWNLOAD_ONLY },
+            allowLoopbackForTests: Boolean = false
+        ): OkHttpClient {
+            val interceptor = NetworkEgressInterceptor(
+                policyModeProvider = policyModeProvider,
+                allowLoopbackForTests = allowLoopbackForTests
+            )
             return OkHttpClient.Builder()
                 .connectTimeout(20, TimeUnit.SECONDS)
                 .readTimeout(45, TimeUnit.SECONDS)
                 .writeTimeout(20, TimeUnit.SECONDS)
                 .followRedirects(true)
                 .followSslRedirects(true)
+                .addInterceptor(interceptor)
+                .addNetworkInterceptor(interceptor)
                 .build()
         }
     }

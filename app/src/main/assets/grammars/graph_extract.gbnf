@@ -1,0 +1,12 @@
+root ::= "{" ws
+  "\"summary\"" ws ":" ws string ws "," ws
+  "\"mood\"" ws ":" ws mood-enum ws "," ws
+  "\"goals\"" ws ":" ws string-array ws "," ws
+  "\"postponements\"" ws ":" ws string-array ws "," ws
+  "\"open_threads\"" ws ":" ws string-array ws
+"}" ws
+
+mood-enum ::= "\"NEUTRAL\"" | "\"HAPPY\"" | "\"STRESSED\"" | "\"TIRED\"" | "\"SAD\"" | "\"FRUSTRATED\""
+string-array ::= "[" ws (string ("," ws string)*)? "]" ws
+string ::= "\"" ([^"\\] | "\\" (["\\/bfnrt]))* "\""
+ws ::= [ \t\n\r]*
