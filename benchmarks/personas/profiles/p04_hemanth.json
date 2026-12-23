@@ -1,0 +1,32 @@
+{
+  "id": "p04_hemanth",
+  "name": "Hemanth",
+  "aliases": ["Hemanth", "Hemant", "Hemanthh", "Orbit lead", "project teammate"],
+  "role_aliases": ["teammate", "project teammate", "Orbit lead", "project partner"],
+  "asr_typos": ["Hemant", "Hemanthh", "Heman"],
+  "circle": "project_team",
+  "connected_to": "user_abdul_haq",
+  "relation_to_user": "project_teammate",
+  "background": {
+    "institution": "Praxis Tech School / Orbit Project Team (synthetic schedule)",
+    "role": "Project Lead / Backend & Android contributor",
+    "project": "Orbit — Offline On-Device AI Personal Assistant"
+  },
+  "key_traits": [
+    "Organized, milestone-driven project collaborator",
+    "Coordinates Git branches, PR reviews, benchmark deadlines, and latency targets",
+    "Frequently adjusts standup times and sprint priorities based on blockers",
+    "Clear about dividing ownership (Android/Room/KG vs. datasets/benchmarks)"
+  ],
+  "speaking_style": "Collaborative technical Indian English, direct, concise task updates",
+  "memory_patterns_tested": [
+    "Project milestone, PR review, and deadline tracking",
+    "Multiple same-day standup updates and blocker resolutions",
+    "Fact overwrites for shifted deadlines and reassigned tasks",
+    "ASR typos ('Hemant', 'Hemanthh') and role aliases ('teammate', 'Orbit lead')",
+    "Decoy negative queries for unmentioned repo/deployment details"
+  ],
+  "timeline_file": "timelines/p04_hemanth_30d.jsonl",
+  "window_days": 30,
+  "synthetic_data": true
+}

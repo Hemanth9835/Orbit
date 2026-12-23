@@ -1,0 +1,32 @@
+{
+  "id": "p01_pratyush",
+  "name": "Pratyush",
+  "aliases": ["Pratyoosh", "Pratyus", "roommate", "hostel friend"],
+  "role_aliases": ["roommate", "hostel friend", "hostel roommate"],
+  "asr_typos": ["Pratyoosh", "Pratyus", "Pratyushh"],
+  "circle": "hostel_friends",
+  "connected_to": "user_abdul_haq",
+  "relation_to_user": "hostel_roommate",
+  "background": {
+    "education": "B.Tech in Information Technology (IT)",
+    "occupation": "Currently working at an IT services/software company (synthetic)",
+    "living_arrangement": "Shares hostel room with Abdul Haq in Bangalore"
+  },
+  "key_traits": [
+    "Friendly, casual roommate dynamic",
+    "Frequently borrows and lends everyday items (chargers, headphones, books, kettle) and small amounts of cash",
+    "Usually pays back or returns items within a few days, though sometimes needs a reminder",
+    "Plans casual weekend hangouts with Abdul Haq like movies, South Indian breakfast runs, and evening chai/coffee walks"
+  ],
+  "speaking_style": "Casual Indian English, short sentences, occasional slang",
+  "memory_patterns_tested": [
+    "Static background facts (education branch, working status)",
+    "Item and money borrowing/lending ledger (open vs. returned/settled)",
+    "ASR/voice transcription misspellings of the name (Pratyoosh / Pratyus)",
+    "Time-delayed recall across Days 7, 14, 22, and 30",
+    "Decoy negative queries (facts never mentioned to prevent hallucinations)"
+  ],
+  "timeline_file": "timelines/p01_pratyush_30d.jsonl",
+  "window_days": 30,
+  "synthetic_data": true
+}

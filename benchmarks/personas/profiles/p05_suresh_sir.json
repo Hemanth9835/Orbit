@@ -1,0 +1,33 @@
+{
+  "id": "p05_suresh_sir",
+  "name": "Suresh Sir",
+  "aliases": ["Suresh Sir", "Suresh", "Surash", "Agara Lake teacher", "Sunday walk mentor"],
+  "role_aliases": ["teacher", "Agara Lake teacher", "MNC sir", "Sunday walk uncle", "walk mentor"],
+  "asr_typos": ["Surash", "Suresh Saar", "Agra Lake", "Agera Lake"],
+  "circle": "community_walk",
+  "connected_to": "user_abdul_haq",
+  "relation_to_user": "community_acquaintance_mentor",
+  "background": {
+    "age_group": "Mid-40s (~40 years old)",
+    "occupation": "Works at an MNC and also teaches part-time (synthetic)",
+    "met_at": "Agara Lake morning walk track, Bangalore",
+    "meeting_pattern": "Usually met on Sunday mornings during walks at Agara Lake"
+  },
+  "key_traits": [
+    "Calm, experienced mid-aged professional who enjoys mentoring students informally",
+    "Regularly shares observations on current industry developments (on-device AI, cloud costs, data engineering, system design)",
+    "Gives practical, grounded career advice without being pushy",
+    "Occasionally recommends an article, book chapter, or conference talk to check out"
+  ],
+  "speaking_style": "Respectful, thoughtful Indian English, measured mentor tone",
+  "memory_patterns_tested": [
+    "Recurring location + day-of-week recall (Sundays at Agara Lake)",
+    "Topic-based memory retrieval across multiple weekly conversations",
+    "Linking recommendations (articles/concepts) back to the person and date discussed",
+    "ASR typos ('Surash', 'Agra Lake') and role aliases ('teacher', 'MNC sir')",
+    "Decoy negative queries to verify zero hallucination"
+  ],
+  "timeline_file": "timelines/p05_suresh_sir_30d.jsonl",
+  "window_days": 30,
+  "synthetic_data": true
+}
