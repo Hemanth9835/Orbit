@@ -1,0 +1,21 @@
+{
+  "id": "user_abdul_haq",
+  "name": "Abdul Haq",
+  "aliases": ["Abdul Haq", "Abdul", "me", "user"],
+  "role_aliases": ["self", "main user", "owner"],
+  "asr_typos": ["Abdul Hak", "Abul Haq"],
+  "circle": "self_user",
+  "connected_to": "self",
+  "relation_to_user": "self",
+  "background": {
+    "education": "Currently studying at Praxis Tech School, Bangalore",
+    "city": "Bangalore"
+  },
+  "key_traits": [
+    "Minimal real-user anchor node connecting all 5 synthetic persona circles",
+    "Intentionally has no fake personal timeline so real Orbit memories can be attached cleanly later"
+  ],
+  "timeline_file": null,
+  "window_days": 30,
+  "synthetic_data": false
+}

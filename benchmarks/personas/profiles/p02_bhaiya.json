@@ -1,0 +1,32 @@
+{
+  "id": "p02_bhaiya",
+  "name": "Bhaiya",
+  "aliases": ["Bhaiya", "Bhaiyya", "Bhiya", "Bhaya", "brother", "elder brother", "big brother"],
+  "role_aliases": ["brother", "elder brother", "big brother", "my brother"],
+  "asr_typos": ["Bhaiyya", "Bhiya", "Bhaya", "Bhaiyaa"],
+  "circle": "family",
+  "connected_to": "user_abdul_haq",
+  "relation_to_user": "elder_brother",
+  "background": {
+    "occupation": "Working professional based in Hyderabad (synthetic)",
+    "living_arrangement": "Lives outside hometown in Hyderabad for work",
+    "visit_pattern": "Visits hometown or coordinates travel plans occasionally on long weekends/holidays"
+  },
+  "key_traits": [
+    "Warm, protective elder brother dynamic",
+    "Conversations revolve around whether he is at work or home, whether he ate breakfast/lunch/dinner, and when he is returning home",
+    "Light humorous pattern: Abdul Haq calls him 2-3 times a week normally, but switches to calling on alternate days whenever needing extra pocket money",
+    "Occasionally sends money or checks on Abdul Haq's hostel routine in Bangalore"
+  ],
+  "speaking_style": "Warm casual Indian English / family check-in tone, affectionate and slightly playful",
+  "memory_patterns_tested": [
+    "Recurring meal/work/home check-in logs",
+    "Behavioral frequency pattern recall (normal 2-3x/week vs. alternate days when asking for extra money)",
+    "Travel / returning-home schedule updates and rescheduling",
+    "Entity resolution across role aliases ('elder brother', 'brother') and ASR typos ('Bhaiyya', 'Bhiya')",
+    "Decoy negative queries (facts never mentioned to prevent hallucinations)"
+  ],
+  "timeline_file": "timelines/p02_bhaiya_30d.jsonl",
+  "window_days": 30,
+  "synthetic_data": true
+}

@@ -1,0 +1,32 @@
+{
+  "id": "p03_karthik",
+  "name": "Karthik",
+  "aliases": ["Karthik", "Kartik", "Karthic", "FinStack guy", "startup founder"],
+  "role_aliases": ["startup guy", "startup founder", "fintech contact", "FinStack guy"],
+  "asr_typos": ["Kartik", "Karthic", "Karthikeya", "Fin Stack"],
+  "circle": "startup_events",
+  "connected_to": "user_abdul_haq",
+  "relation_to_user": "networking_contact",
+  "background": {
+    "organization": "FinStack (synthetic fintech startup in Koramangala)",
+    "role": "Product Lead / Co-founder (synthetic)",
+    "met_at": "Koramangala Startup Mixer / Networking Event"
+  },
+  "key_traits": [
+    "Weak-tie contact met once at a Bangalore startup event",
+    "Interested in lightweight offline AI productivity tools and asked for a short demo of Orbit",
+    "Busy schedule; frequently reschedules follow-up calls and prefers concise bullet points",
+    "Occasionally shares fintech/product feedback and introductions"
+  ],
+  "speaking_style": "Crisp startup/professional Indian English, fast-paced, action-oriented",
+  "memory_patterns_tested": [
+    "Weak-tie event recall (remembering a person met once 7-21 days earlier)",
+    "Event -> Person -> Company -> Follow-up multi-hop GraphRAG links",
+    "Demo scheduling, rescheduling, and completion updates",
+    "ASR typos for Indian names and startup names ('Kartik', 'Karthic', 'Fin Stack')",
+    "Decoy negative queries to verify zero hallucination"
+  ],
+  "timeline_file": "timelines/p03_karthik_30d.jsonl",
+  "window_days": 30,
+  "synthetic_data": true
+}
