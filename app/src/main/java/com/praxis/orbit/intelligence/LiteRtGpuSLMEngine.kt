@@ -239,7 +239,7 @@ class LiteRtGpuSLMEngine(
             appendLine("You are Orbit, the user's warm on-device Personal Assistant.")
             if (profile == ConversationProfile.WITH_TOOLS) {
                 appendLine("Use tools for calls, messages, alarms, reminders, calendar, notes, lookups, vault docs, and saving facts.")
-                appendLine("RULES: 1) Reminders: dayOffset=1 tomorrow; on 'not X, Y' pass replacesExisting='X'; clarify unclear times. 2) Vault/PDF/RC/insurance/screenshot: call searchConfidentialVault or read 'Recent Vault Docs'. 3) Ground strictly in context/tool outputs. 4) Silently infer minor voice-recognition typos from context; never parrot garbled words verbatim. 5) Reply in 1-2 short spoken sentences (<40 words).")
+                appendLine("RULES: 1) Reminders: dayOffset=1 tomorrow; on 'not X, Y' pass replacesExisting='X'; clarify unclear times. 2) Vault/PDF/RC/insurance/screenshot: call searchConfidentialVault or read 'Recent Vault Docs'. 3) Ground strictly in context/tool outputs; if [FACTS]/[OPEN] already answers the question, reply directly without calling lookupPhoneInfo. 4) Silently infer minor voice-recognition typos from context; never parrot garbled words verbatim. 5) Reply in 1-2 short spoken sentences (<40 words).")
             } else {
                 appendLine("Reply warmly and concisely in 1-2 short spoken sentences (<40 words). Ground strictly in provided context; never guess personal facts. Silently infer minor voice-recognition typos from context.")
             }
@@ -252,7 +252,7 @@ class LiteRtGpuSLMEngine(
                 appendLine(pinnedActiveDocumentLine)
             }
             if (extraContext.isNotBlank()) {
-                val extraLimit = if (profile == ConversationProfile.WITH_TOOLS) 400 else MAX_SYSTEM_EXTRA_CHARS
+                val extraLimit = if (profile == ConversationProfile.WITH_TOOLS) 760 else MAX_SYSTEM_EXTRA_CHARS
                 appendLine()
                 appendLine(extraContext.take(extraLimit))
             }
@@ -406,10 +406,18 @@ class LiteRtGpuSLMEngine(
             }
         }
 
-        // Only inject compact delta when actual plans/alarms/contacts change or fast-path turns happened!
-        val commitmentsDigest = trimCompactDigest(extractCommitmentsDigest(systemPersonaHint), MAX_DELTA_DIGEST_CHARS)
+        // Always attach fresh [FACTS]/[OPEN] memory block on every turn (never hash-suppressed),
+        // and inject compact commitments delta only when plans/alarms/contacts change.
+        val kbMemoryLines = systemPersonaHint.lines()
+            .map { it.trim() }
+            .filter { it.startsWith("[FACTS]") || it.startsWith("[OPEN]") }
+        val kbMemoryBlock = kbMemoryLines.joinToString("\n").take(640)
+        val commitmentsDigest = trimCompactDigest(extractCommitmentsDigest(systemPersonaHint, includeKbLines = false), MAX_DELTA_DIGEST_CHARS)
         val commitmentsChanged = commitmentsDigest.isNotBlank() && commitmentsDigest.hashCode() != lastSyncedCommitmentsHash
         val prefixBlocks = buildList {
+            if (kbMemoryBlock.isNotBlank()) {
+                add("[Personal Memory (answer directly from these facts; match aliases/roles like roommate to the person named):\n$kbMemoryBlock]")
+            }
             if (commitmentsChanged) {
                 lastSyncedCommitmentsHash = commitmentsDigest.hashCode()
                 add("[Active Plans/Contacts Update:\n$commitmentsDigest]")
@@ -636,7 +644,7 @@ class LiteRtGpuSLMEngine(
         private const val MAX_SYSTEM_EXTRA_CHARS = 1400
 
         private val TOOL_INTENT_REGEX = Regex(
-            """\b(?:call|dial|ring|whatsapp|sms|text|message|email|alarm|wake|timer|remind|reminder|reminders|cancel|delete|reschedule|postpone|briefing|check-in|checkin|calendar|meeting|event|schedule|book|slot|note|notes|jot|grocery|list|open|launch|navigate|directions|maps|play|song|music|settings?|wifi|wi-fi|bluetooth|remember|save|store|goal|birthday|update|replace|change|missed|notification|notifications|expense|expenses|bill|bills|spend|spent|contact|contacts|number|phonebook|vault|doc|document|pdf|screenshot|image|photo|rc|insurance|policy|eway|e-way|nda|lease|pan|aadhaar|aadhar|passport|bank|lab|blood|medical|report|mask|redact|share|expiry|expires|valid)\b""",
+            """\b(?:call|dial|ring|whatsapp|sms|text|message|email|alarm|wake|timer|remind|reminder|reminders|cancel|delete|reschedule|postpone|briefing|check-in|checkin|calendar|meeting|event|schedule|book|slot|note|notes|jot|grocery|list|launch|navigate|directions|maps|play|song|music|settings?|wifi|wi-fi|bluetooth|remember|save|store|goal|birthday|update|replace|change|missed|notification|notifications|expense|expenses|bill|bills|spend|spent|contact|contacts|number|phonebook|vault|doc|document|pdf|screenshot|image|photo|rc|insurance|policy|eway|e-way|nda|lease|pan|aadhaar|aadhar|passport|bank|lab|blood|medical|report|mask|redact|share|expiry|expires|valid)\b|^\s*open\b|\bopen\s+(?:the\s+)?(?:app|settings?|whatsapp|maps|chrome|camera|youtube|spotify|calendar|notes?|vault|pdf|doc|file|photo|image|screenshot|wifi|wi-fi|bluetooth)\b""",
             RegexOption.IGNORE_CASE
         )
 
@@ -713,13 +721,14 @@ class LiteRtGpuSLMEngine(
                 m.contains("enqueue all requested tokens")
         }
 
-        internal fun extractCommitmentsDigest(fullContext: String): String {
+        internal fun extractCommitmentsDigest(fullContext: String, includeKbLines: Boolean = true): String {
             if (fullContext.isBlank()) return ""
             val lines = fullContext.lines()
             val kept = mutableListOf<String>()
             var keepNextIndented = false
             for (line in lines) {
                 val t = line.trim()
+                val isKbLine = t.startsWith("[FACTS]") || t.startsWith("[OPEN]")
                 val isKeyLine = t.startsWith("- Alarm:") ||
                     t.startsWith("- Reminder:") ||
                     t.startsWith("- Plan:") ||
@@ -741,6 +750,7 @@ class LiteRtGpuSLMEngine(
                     t.startsWith("Recent Vault Docs:") ||
                     t.startsWith("Active Document:") ||
                     t.startsWith("Life Connections:") ||
+                    (includeKbLines && isKbLine) ||
                     t.startsWith("- ") && keepNextIndented ||
                     t.startsWith("Executed on User's Phone Just Now") ||
                     t.startsWith("User confirmed pending plans")

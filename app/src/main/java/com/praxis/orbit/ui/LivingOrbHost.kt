@@ -528,6 +528,20 @@ fun LivingOrbHost(
                 appendLine("Recent Vault Docs:")
                 appendLine(vaultDigest)
             }
+            val kbSubGraph = runCatching {
+                com.praxis.orbit.memory.KbV2Engine.shared(context).compileSubGraph(currentQuery)
+            }.getOrDefault("")
+            com.praxis.orbit.telemetry.OrbitEvalLogger.log(
+                context,
+                if (kbSubGraph.isNotBlank()) {
+                    "KB_V2 | chars=${kbSubGraph.length} | snippet=\"${kbSubGraph.replace("\n", " ").take(140)}\""
+                } else {
+                    "KB_V2 | chars=0 | query=\"${currentQuery.take(80)}\""
+                }
+            )
+            if (kbSubGraph.isNotBlank()) {
+                appendLine(kbSubGraph)
+            }
             if (brainDossier.isNotBlank()) {
                 appendLine(brainDossier)
             }
@@ -536,12 +550,6 @@ fun LivingOrbHost(
             }
             if (ledgerBlock.isNotBlank()) {
                 appendLine(ledgerBlock)
-            }
-            val kbSubGraph = runCatching {
-                com.praxis.orbit.memory.KbV2Engine.shared(context).compileSubGraph(currentQuery)
-            }.getOrDefault("")
-            if (kbSubGraph.isNotBlank()) {
-                appendLine(kbSubGraph)
             }
             val photoHits = runCatching {
                 val allPhotos = com.praxis.orbit.vault.PhotoMemoryEngine.loadIndex(context)
@@ -1041,6 +1049,25 @@ fun LivingOrbHost(
                         )
                     )
                 } else {
+                    val kbDirectReply = runCatching {
+                        com.praxis.orbit.memory.KbV2Engine.shared(context).answerDirectly(cleaned)
+                    }.getOrNull()
+                    if (kbDirectReply != null) {
+                        val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
+                        com.praxis.orbit.telemetry.OrbitEvalLogger.log(
+                            context,
+                            "KB_V2_FASTPATH | latency=${elapsedMs}ms | input=\"$cleaned\" | reply=\"$kbDirectReply\""
+                        )
+                        recordFastPath(kbDirectReply)
+                        maybeSpeak(kbDirectReply)
+                        orbState = orbState.copy(
+                            whisper = kbDirectReply,
+                            userEcho = cleaned,
+                            mood = OrbMood.CALM,
+                            isListening = false,
+                            ephemeralPills = emptyList()
+                        )
+                    } else {
                     // Real on-device SLM inference with clean rolling multi-turn history & calendar grounding
                     orbState = orbState.copy(
                         whisper = "Thinking...",
@@ -1116,6 +1143,7 @@ fun LivingOrbHost(
                                 errorCategory = if (gpuSnagHit) "GPU_SNAG" else null
                             )
                         )
+                    }
                     }
                 }
             }
