@@ -173,6 +173,7 @@ class OrbitViewModel(
     private var backgroundedAtEpochMs: Long? = null
     private var initialLockApplied: Boolean = false
     private var initialOnboardingChecked: Boolean = false
+    private var callEngineWarmupStarted = false
     private var initialBackgroundSyncTriggered: Boolean = false
 
     init {
@@ -521,6 +522,14 @@ class OrbitViewModel(
                         speculativeDecodingEnabled = prefs.speculativeDecodingEnabled,
                         preferredModelTier = prefs.preferredModelTier
                     )
+                }
+                // The call controller uses the hybrid engine, not the default slmEngine.
+                // Load only an installed model, after backend preferences are available.
+                if (!callEngineWarmupStarted && liteRtGpuEngine?.isModelAvailable() == true) {
+                    callEngineWarmupStarted = true
+                    viewModelScope.launch(Dispatchers.IO) {
+                        liteRtGpuEngine.initialize()
+                    }
                 }
                 val sileroReady = com.praxis.orbit.input.SherpaAsrDownloader.hasSileroVad(
                     com.praxis.orbit.input.SherpaAsrDownloader.asrDir(ctx.filesDir)

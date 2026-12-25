@@ -1,0 +1,49 @@
+﻿Set,Turn,Category,Read aloud (pause one second at slash),Expected transcript
+A,1,Everyday conversation,Why do I feel sleepy after lunch?,Why do I feel sleepy after lunch?
+A,2,Names and relationships,Ananya introduced me to her cousin Rishabh.,Ananya introduced me to her cousin Rishabh.
+A,3,Numbers and time,"The train leaves at six fifteen, not six fifty.","The train leaves at six fifteen, not six fifty."
+A,4,Negation and correction,"I meant Thursday, sorry, Tuesday.","I meant Thursday, sorry, Tuesday."
+A,5,Technical vocabulary,The API returns JSON when the request succeeds.,The API returns JSON when the request succeeds.
+A,6,Short speech,Almost ready.,Almost ready.
+A,7,Persona and priorities,I prefer quiet mornings for creative work.,I prefer quiet mornings for creative work.
+A,8,Long speech with a pause,Before I leave for work / I usually pack lunch and water my plants.,Before I leave for work I usually pack lunch and water my plants.
+B,1,Everyday conversation,How can I make my mornings less rushed?,How can I make my mornings less rushed?
+B,2,Names and relationships,Meera and Mihir are twins.,Meera and Mihir are twins.
+B,3,Numbers and time,My bus number is four zero seven.,My bus number is four zero seven.
+B,4,Negation and correction,I finished the slides but not the report.,I finished the slides but not the report.
+B,5,Technical vocabulary,My Kotlin app uses a local database.,My Kotlin app uses a local database.
+B,6,Short speech,Not yet.,Not yet.
+B,7,Persona and priorities,I feel more productive after a short walk.,I feel more productive after a short walk.
+B,8,Long speech with a pause,Although the traffic was heavy / we reached the station before the train arrived.,Although the traffic was heavy we reached the station before the train arrived.
+C,1,Everyday conversation,What makes a good break between study sessions?,What makes a good break between study sessions?
+C,2,Names and relationships,Srinivas borrowed a guitar from Ayesha.,Srinivas borrowed a guitar from Ayesha.
+C,3,Numbers and time,The recipe needs one and a half cups of water.,The recipe needs one and a half cups of water.
+C,4,Negation and correction,"The parcel is for my neighbour, not for me.","The parcel is for my neighbour, not for me."
+C,5,Technical vocabulary,The Wi-Fi connection drops during video calls.,The Wi-Fi connection drops during video calls.
+C,6,Short speech,Absolutely.,Absolutely.
+C,7,Persona and priorities,Family dinners matter more to me than late meetings.,Family dinners matter more to me than late meetings.
+C,8,Long speech with a pause,After the design review ended / I wrote down the three things we still need to change.,After the design review ended I wrote down the three things we still need to change.
+D,1,Everyday conversation,Why does my tea cool faster in a wide cup?,Why does my tea cool faster in a wide cup?
+D,2,Names and relationships,Jahnavi and Karthik work on different teams.,Jahnavi and Karthik work on different teams.
+D,3,Numbers and time,The tickets cost two thousand three hundred rupees.,The tickets cost two thousand three hundred rupees.
+D,4,Negation and correction,"I thought it was free, but it costs extra.","I thought it was free, but it costs extra."
+D,5,Technical vocabulary,Bluetooth headphones sometimes introduce a delay.,Bluetooth headphones sometimes introduce a delay.
+D,6,Short speech,Maybe later.,Maybe later.
+D,7,Persona and priorities,I get nervous before presentations.,I get nervous before presentations.
+D,8,Long speech with a pause,When my sister visits next month / we plan to spend a weekend by the sea.,When my sister visits next month we plan to spend a weekend by the sea.
+E,1,Everyday conversation,How do I stay focused when the office gets noisy?,How do I stay focused when the office gets noisy?
+E,2,Names and relationships,Zoya taught Nikhil how to make dosa.,Zoya taught Nikhil how to make dosa.
+E,3,Numbers and time,The score was thirteen to thirty.,The score was thirteen to thirty.
+E,4,Negation and correction,"I said fifteen minutes, actually make that fifty.","I said fifteen minutes, actually make that fifty."
+E,5,Technical vocabulary,The SQL query returned an empty row.,The SQL query returned an empty row.
+E,6,Short speech,That depends.,That depends.
+E,7,Persona and priorities,I enjoy learning new skills with a friend.,I enjoy learning new skills with a friend.
+E,8,Long speech with a pause,If I finish my research early / I can spend the rest of the afternoon painting.,If I finish my research early I can spend the rest of the afternoon painting.
+F,1,Everyday conversation,What is a simple way to unwind after work?,What is a simple way to unwind after work?
+F,2,Names and relationships,Shreya is Arjun's older sister.,Shreya is Arjun's older sister.
+F,3,Numbers and time,The workshop runs from nine forty to eleven ten.,The workshop runs from nine forty to eleven ten.
+F,4,Negation and correction,I never said the interview was cancelled.,I never said the interview was cancelled.
+F,5,Technical vocabulary,The server runs inside a Docker container.,The server runs inside a Docker container.
+F,6,Short speech,Just a minute.,Just a minute.
+F,7,Persona and priorities,I like to keep Friday evenings free.,I like to keep Friday evenings free.
+F,8,Long speech with a pause,Even though I slept for eight hours / I still felt tired during the morning lecture.,Even though I slept for eight hours I still felt tired during the morning lecture.

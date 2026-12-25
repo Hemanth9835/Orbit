@@ -20,6 +20,11 @@ data class ContactMatch(
  * plus offline phonetic & edit-distance fallback (e.g. "Maridul" / "Maritul" -> "Mredhul").
  */
 object NativeContactsReader {
+    // These patterns are used inside the per-word, per-contact scoring loop.
+    private val unreadable = Regex("[^\\p{L}\\p{N}\\s._-]")
+    private val spaces = Regex("\\s+")
+    private val nameSeparator = Regex("[\\s._-]+")
+    private val nonLetters = Regex("[^a-z]")
 
     fun findContactsMatching(
         context: Context,
@@ -139,14 +144,14 @@ object NativeContactsReader {
     }
 
     internal fun cleanReadableName(raw: String): String =
-        raw.replace(Regex("[^\\p{L}\\p{N}\\s._-]"), " ")
-            .replace(Regex("\\s+"), " ")
+        raw.replace(unreadable, " ")
+            .replace(spaces, " ")
             .trim()
 
     internal fun contactSimilarityScore(query: String, candidateName: String): Double {
         val qClean = normalizeLetters(query)
         if (qClean.length < 2) return 0.0
-        val rawTokens = candidateName.split(Regex("[\\s._-]+"))
+        val rawTokens = candidateName.split(nameSeparator)
             .map { normalizeLetters(it) }
             .filter { it.length >= 2 }
         val fullLetters = normalizeLetters(candidateName)
@@ -179,7 +184,7 @@ object NativeContactsReader {
     }
 
     private fun normalizeLetters(raw: String): String =
-        raw.lowercase(Locale.ROOT).replace(Regex("[^a-z]"), "")
+        raw.lowercase(Locale.ROOT).replace(nonLetters, "")
 
     private fun consonantSkeleton(letters: String): String {
         if (letters.isEmpty()) return ""

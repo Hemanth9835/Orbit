@@ -269,7 +269,8 @@ class TextToSpeechController(context: Context) : TextToSpeech.OnInitListener {
         sentence: String,
         flushFirst: Boolean,
         speechRate: Float = 1.0f,
-        pitch: Float = 1.0f
+        pitch: Float = 1.0f,
+        onPlaybackStart: (() -> Unit)? = null
     ) {
         val cleaned = sentence
             .replace(Regex("""[*_`#]+"""), "")
@@ -286,7 +287,7 @@ class TextToSpeechController(context: Context) : TextToSpeech.OnInitListener {
         }
         if (activeStreamUsedNeural && useEmergencyNeural) {
             spokenSentencesInTurn.add(cleaned)
-            neuralTts.enqueueStreamedSentence(cleaned, flushFirst = flushFirst, speechRate = speechRate)
+            neuralTts.enqueueStreamedSentence(cleaned, flushFirst = flushFirst, speechRate = speechRate, onPlaybackStart = onPlaybackStart)
             return
         }
         activeStreamUsedNeural = false
@@ -298,6 +299,10 @@ class TextToSpeechController(context: Context) : TextToSpeech.OnInitListener {
         tts?.setPitch(pitch.coerceIn(0.8f, 1.25f))
         val mode = if (flushFirst) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
         val uttId = nextUtteranceId("stream")
+        if (flushFirst) {
+            onStartCallback = onPlaybackStart
+            activeFirstUtteranceId = uttId
+        }
         utteranceSentenceMap[uttId] = cleaned
         tts?.speak(cleaned, mode, null, uttId)
     }

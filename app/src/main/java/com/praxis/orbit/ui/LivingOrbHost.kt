@@ -584,6 +584,7 @@ fun LivingOrbHost(
         asrConfidence: Float? = null
     ) {
         lastInputWasVoice = fromVoice
+        val correctionStartNs = System.nanoTime()
         val hasVisualMatches = orbState.ephemeralPills.any { it is EphemeralPill.VisualMatches }
         val allBeams = if (fromVoice) {
             (rawAlternatives + listOf(raw)).map { it.trim() }.filter { it.isNotEmpty() }.distinct()
@@ -608,6 +609,11 @@ fun LivingOrbHost(
             alternatives = normalizedAlts
         )
         val cleaned = contactFix.correctedText
+        if (fromVoice) {
+            com.praxis.orbit.telemetry.OrbitEvalLogger.logSpeechResult(
+                context, "ORB", correctionStartNs, raw, cleaned
+            )
+        }
         if (cleaned.isBlank()) return
         if (fromVoice && !cleaned.equals(raw.trim(), ignoreCase = true)) {
             com.praxis.orbit.telemetry.OrbitEvalLogger.log(

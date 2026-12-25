@@ -25,6 +25,13 @@ object OrbitEvalLogger {
         Thread(runnable, "orbit-eval-log").apply { isDaemon = true }
     }
 
+    fun logSpeechResult(context: Context, surface: String, startNs: Long, raw: String, result: String) {
+        if (com.praxis.orbit.BuildConfig.APPLICATION_ID != "com.praxis.orbit.stt") return
+        val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
+        val changed = !raw.trim().equals(result.trim(), ignoreCase = true)
+        log(context, "STT_RESULT | surface=$surface | correctionMs=$elapsedMs | changed=$changed")
+    }
+
     fun log(context: Context, message: String) {
         Log.d(TAG, message)
         enqueueWrite(context, "D", message, flushSync = false)

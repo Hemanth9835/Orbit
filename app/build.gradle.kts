@@ -23,7 +23,17 @@ android {
         }
     }
 
+    if (providers.gradleProperty("orbitSpeechTest").orNull == "true") {
+        sourceSets.getByName("debug").assets.srcDir(rootProject.file("captures/voice-assets"))
+    }
+
     buildTypes {
+        if (providers.gradleProperty("orbitSpeechTest").orNull == "true") {
+            getByName("debug") {
+                applicationIdSuffix = ".stt"
+                versionNameSuffix = "-stt-vad11"
+            }
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
@@ -35,6 +45,10 @@ android {
                 "proguard-rules.pro"
             )
         }
+    }
+
+    if (providers.gradleProperty("orbitSpeechTest").orNull == "true") {
+        sourceSets.getByName("debug").res.srcDir("src/speechTest/res")
     }
 
     compileOptions {

@@ -33,6 +33,7 @@ data class OrbitCallState(
     val isSpeakerOn: Boolean = true,
     val showCaptions: Boolean = true,
     val livePartialTranscript: String = "",
+    val onReplyDrawn: (() -> Unit)? = null,
     val currentOrbitLine: String = "",
     val captions: List<CallCaptionLine> = emptyList(),
     val detectedMood: UserMood = UserMood.NEUTRAL,

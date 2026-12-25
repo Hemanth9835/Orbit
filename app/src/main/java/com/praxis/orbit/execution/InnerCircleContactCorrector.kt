@@ -24,6 +24,13 @@ object InnerCircleContactCorrector {
 
     private val NAME_CUES = setOf("call", "calling", "friend", "named", "contact", "message", "text", "whatsapp", "dial")
     private val TO_PERSON_PRECEEDING = setOf("talk", "speak", "write", "send", "message", "text", "reply", "listen")
+    private val TRAVEL_VERBS = setOf("went", "go", "going", "travel", "travelled", "traveled", "fly", "flew", "drive", "drove", "moved", "heading")
+    private val spaces = Regex("\\s+")
+    private val nonLetters = Regex("[^a-z]")
+
+    private fun isDestination(words: List<String>, index: Int): Boolean =
+        index >= 2 && words[index - 1].equals("to", ignoreCase = true) &&
+            words[index - 2].lowercase(Locale.ROOT) in TRAVEL_VERBS
     private val NON_NAME_WORDS = setOf(
         "call", "calling", "whom", "home", "dial", "asked", "ask", "connect", "online", "know", "need",
         "friend", "number", "whose", "what", "even", "saying", "only", "able", "here", "schedule",
@@ -121,11 +128,13 @@ object InnerCircleContactCorrector {
         if (transcript.isBlank() || knownContacts.isEmpty()) {
             return ContactCorrectionResult(transcript, emptyList(), emptyList())
         }
-        val words = transcript.split(Regex("\\s+")).toMutableList()
+        val words = transcript.split(spaces).toMutableList()
         val resolved = linkedMapOf<String, ContactMatch>()
         val hints = linkedMapOf<String, ContactMatch>()
 
         for (i in words.indices) {
+            // A city stored in a contact label is not evidence of a person being addressed.
+            if (isDestination(words, i)) continue
             val rawWord = words[i]
             val clean = rawWord.trim('.', ',', '?', '!', '"', '\'', ':', ';')
             if (clean.length < 4 || !clean.all { it.isLetter() }) continue
@@ -148,28 +157,25 @@ object InnerCircleContactCorrector {
             var bestScore = 0.0
             var bestRawSim = 0.0
             var bestPhoneticScore = 0.0
-            var bestCharSim = 0.0
             for (contact in knownContacts) {
                 val score = NativeContactsReader.contactSimilarityScore(clean, contact.displayName)
                 val pScore = phoneticSimilarity(clean, contact.displayName)
-                val cSim = bestTokenCharSimilarity(clean, contact.displayName)
-                if (pScore > bestPhoneticScore) bestPhoneticScore = pScore
                 val effective = maxOf(score, pScore * 0.88)
                 if (effective > bestScore) {
                     bestScore = effective
                     bestRawSim = score
-                    bestCharSim = cSim
+                    bestPhoneticScore = pScore
                     bestMatch = contact
                 }
             }
 
             // Cued slots ("call Riddell", "send to Vinayak") allow phonetic >= 0.70 rewrites.
-            // Uncued mid-sentence capitalized tokens require strict corroboration so ordinary words
-            // like "Park" or "Matri" never morph into unrelated contacts ("Purnank Praxis", "Madhur Das").
+            // Never expand an uncued word into a multi-word address book label.
             val shouldRewriteCued = isCueSlot && bestScore >= 0.70
-            val shouldRewriteUncuedCapitalized = isMidSentenceCapitalized &&
-                clean.length >= 5 &&
-                (bestRawSim >= 0.78 || (bestPhoneticScore >= 0.92 && bestCharSim >= 0.65))
+            val shouldRewriteUncuedCapitalized = !isCueSlot && isMidSentenceCapitalized &&
+                clean.length >= 5 && bestMatch != null && bestMatch.displayName.all { it.isLetter() } &&
+                (bestRawSim >= 0.78 || (bestPhoneticScore >= 0.92 &&
+                    bestTokenCharSimilarity(clean, bestMatch.displayName) >= 0.65))
 
             if (bestMatch != null && (shouldRewriteCued || shouldRewriteUncuedCapitalized)) {
                 val preferredFirstToken = NativeContactsReader.cleanReadableName(bestMatch.displayName)
@@ -179,7 +185,8 @@ object InnerCircleContactCorrector {
                 val key = "${bestMatch.displayName}|${bestMatch.phoneNumber}"
                 resolved.putIfAbsent(key, bestMatch)
                 hints.putIfAbsent(key, bestMatch)
-            } else if (bestMatch != null && (bestScore >= 0.72 || bestPhoneticScore >= 0.88) && (isCueSlot || bestCharSim >= 0.60 || clean.length >= 7)) {
+            } else if (bestMatch != null && (bestScore >= 0.72 || bestPhoneticScore >= 0.88) &&
+                (isCueSlot || clean.length >= 7 || bestTokenCharSimilarity(clean, bestMatch.displayName) >= 0.60)) {
                 val key = "${bestMatch.displayName}|${bestMatch.phoneNumber}"
                 hints.putIfAbsent(key, bestMatch)
             }
@@ -188,7 +195,9 @@ object InnerCircleContactCorrector {
         // Also scan N-best alternative beams so contacts dropped from beam #1 still surface as hints
         for (alt in alternatives) {
             if (alt.isBlank() || alt == transcript) continue
-            for (token in alt.split(Regex("\\s+"))) {
+            val altWords = alt.split(spaces)
+            for ((index, token) in altWords.withIndex()) {
+                if (isDestination(altWords, index)) continue
                 val clean = token.trim('.', ',', '?', '!', '"', '\'', ':', ';')
                 val lower = clean.lowercase(Locale.ROOT)
                 if (clean.length < 4 || !clean.all { it.isLetter() } || lower in NON_NAME_WORDS || lower in COMMON_ENGLISH_NON_NAMES) continue
@@ -215,7 +224,7 @@ object InnerCircleContactCorrector {
      * (e.g., "puffineet" <-> "Bhavneet", "maridul" <-> "Mredhul", "anill" <-> "Anil").
      */
     internal fun indianPhoneticSkeleton(raw: String): String {
-        val cleaned = raw.lowercase(Locale.ROOT).replace(Regex("[^a-z]"), "")
+        val cleaned = raw.lowercase(Locale.ROOT).replace(nonLetters, "")
         if (cleaned.length < 3) return cleaned
         val replaced = cleaned
             .replace("bh", "P")
@@ -264,7 +273,7 @@ object InnerCircleContactCorrector {
         if (tokenSkel.length < 3) return 0.0
 
         var best = 0.0
-        for (part in readable.split(Regex("\\s+"))) {
+        for (part in readable.split(spaces)) {
             val partSkel = indianPhoneticSkeleton(part)
             if (partSkel.length < 3) continue
             val minLen = minOf(tokenSkel.length, partSkel.length).toDouble()
@@ -283,8 +292,8 @@ object InnerCircleContactCorrector {
         if (readable.isBlank()) return 0.0
         val lowToken = token.lowercase(Locale.ROOT)
         var best = 0.0
-        for (part in readable.split(Regex("\\s+"))) {
-            val lowPart = part.lowercase(Locale.ROOT).replace(Regex("[^a-z]"), "")
+        for (part in readable.split(spaces)) {
+            val lowPart = part.lowercase(Locale.ROOT).replace(nonLetters, "")
             if (lowPart.length < 3) continue
             val maxLen = maxOf(lowToken.length, lowPart.length).toDouble()
             val dist = levenshtein(lowToken, lowPart)
