@@ -1,0 +1,698 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Orbit — Private AI Personal Assistant (Interactive UI/UX Mockup)</title>
+<style>
+  :root {
+    --bg: #07090e;
+    --phone-bg: #0b0e16;
+    --surface: #141925;
+    --surface-2: #1b2232;
+    --border: #252e42;
+    --text: #f3f5f9;
+    --muted: #8e9bb3;
+    --mint: #34d399;
+    --mint-dim: rgba(52, 211, 153, 0.14);
+    --indigo: #818cf8;
+    --indigo-dim: rgba(129, 140, 248, 0.15);
+    --coral: #fb7185;
+    --coral-dim: rgba(251, 113, 133, 0.15);
+    --amber: #fbbf24;
+  }
+  * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    display: flex; justify-content: center; align-items: flex-start;
+    gap: 28px; padding: 24px 16px; min-height: 100vh; flex-wrap: wrap;
+  }
+
+  /* Side Playbook Panel */
+  .guide-panel {
+    width: 360px; max-width: 100%; background: var(--surface);
+    border: 1px solid var(--border); border-radius: 22px; padding: 20px;
+  }
+  .guide-panel h2 { margin: 0 0 6px; font-size: 18px; }
+  .guide-panel p { margin: 0 0 14px; font-size: 13px; color: var(--muted); line-height: 1.45; }
+  .prompt-btn {
+    width: 100%; text-align: left; background: var(--surface-2); color: var(--text);
+    border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px;
+    margin-bottom: 8px; cursor: pointer; font-size: 13px; transition: 0.15s;
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .prompt-btn:hover { border-color: var(--indigo); background: #212a3d; }
+  .cat-tag {
+    font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 99px;
+    background: var(--indigo-dim); color: var(--indigo); white-space: nowrap; margin-left: 8px;
+  }
+  .legend { margin-top: 14px; font-size: 12px; color: var(--muted); border-top: 1px solid var(--border); padding-top: 12px; line-height: 1.5; }
+
+  /* Phone Frame */
+  .phone {
+    width: 390px; height: 810px; background: var(--phone-bg);
+    border: 8px solid #1d2332; border-radius: 44px; overflow: hidden;
+    display: flex; flex-direction: column; position: relative;
+    box-shadow: 0 28px 80px rgba(0,0,0,0.65);
+  }
+  .status-bar {
+    height: 28px; padding: 8px 22px 0; display: flex; justify-content: space-between;
+    font-size: 11px; color: var(--muted); font-weight: 600;
+  }
+  .top-bar {
+    padding: 10px 16px; display: flex; justify-content: space-between; align-items: center;
+    border-bottom: 1px solid var(--border); background: rgba(11,14,22,0.92);
+  }
+  .brand { display: flex; align-items: center; gap: 8px; }
+  .brand-name { font-size: 20px; font-weight: 800; letter-spacing: -0.4px; }
+  .trust-pill {
+    font-size: 11px; font-weight: 700; color: var(--mint); background: var(--mint-dim);
+    padding: 3px 9px; border-radius: 99px; display: inline-flex; align-items: center; gap: 4px;
+  }
+  .trust-pill.warn { color: var(--amber); background: rgba(251,191,36,0.14); }
+  .top-actions { display: flex; gap: 6px; }
+  .chip-btn {
+    background: var(--surface); border: 1px solid var(--border); color: var(--text);
+    font-size: 11px; font-weight: 600; padding: 6px 10px; border-radius: 99px; cursor: pointer;
+  }
+  .chip-btn:hover { border-color: var(--mint); }
+
+  /* Screen Content */
+  .screen { flex: 1; overflow-y: auto; padding: 12px 14px; display: none; flex-direction: column; gap: 10px; }
+  .screen.active { display: flex; }
+  .screen::-webkit-scrollbar { width: 4px; }
+  .screen::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+
+  /* Proactive Strip */
+  .nudge-strip { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; flex-shrink: 0; }
+  .nudge-strip::-webkit-scrollbar { display: none; }
+  .nudge-card {
+    min-width: 195px; background: linear-gradient(135deg, #171e2e, #121722);
+    border: 1px solid var(--border); border-radius: 16px; padding: 10px 12px; cursor: pointer;
+  }
+  .nudge-card:hover { border-color: var(--mint); }
+  .nudge-title { font-size: 12px; font-weight: 700; margin-bottom: 3px; }
+  .nudge-sub { font-size: 11px; color: var(--muted); }
+
+  /* Chat Bubbles & Action Cards */
+  .bubble-user {
+    align-self: flex-end; max-width: 82%; background: linear-gradient(135deg, #4f46e5, #6366f1);
+    color: #fff; padding: 10px 14px; border-radius: 18px 18px 4px 18px; font-size: 13.5px; line-height: 1.4;
+  }
+  .bubble-ai {
+    align-self: flex-start; max-width: 94%; background: var(--surface);
+    border: 1px solid var(--border); padding: 11px 13px; border-radius: 18px 18px 18px 4px;
+    font-size: 13.5px; line-height: 1.45;
+  }
+  .ai-meta { font-size: 10px; color: var(--mint); font-weight: 700; margin-bottom: 4px; display: flex; justify-content: space-between; }
+  .inline-card {
+    margin-top: 8px; background: var(--surface-2); border: 1px solid var(--border);
+    border-radius: 14px; padding: 10px 12px;
+  }
+  .clash-banner {
+    margin-top: 6px; background: var(--coral-dim); color: var(--coral);
+    border-radius: 10px; padding: 6px 9px; font-size: 11.5px; font-weight: 600;
+  }
+  .card-actions { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+  .btn-primary {
+    background: var(--mint); color: #05130d; border: none; border-radius: 10px;
+    padding: 7px 11px; font-size: 12px; font-weight: 700; cursor: pointer;
+  }
+  .btn-secondary {
+    background: transparent; color: var(--text); border: 1px solid var(--border);
+    border-radius: 10px; padding: 7px 10px; font-size: 12px; font-weight: 600; cursor: pointer;
+  }
+  .btn-danger {
+    background: var(--coral-dim); color: var(--coral); border: 1px solid rgba(251,113,133,0.3);
+    border-radius: 10px; padding: 8px 12px; font-size: 12px; font-weight: 700; cursor: pointer; width: 100%;
+  }
+
+  /* Photo Thumbnails Strip (Cat B -> Cat C) */
+  .thumb-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 8px; }
+  .thumb {
+    height: 58px; border-radius: 10px; background: linear-gradient(135deg, #25344d, #192233);
+    border: 1px solid var(--border); display: flex; flex-direction: column;
+    align-items: center; justify-content: center; font-size: 10px; color: var(--text); cursor: pointer;
+  }
+  .thumb:hover { border-color: var(--mint); }
+
+  /* Sticky Omnibox */
+  .omnibox-wrap {
+    padding: 8px 12px 10px; background: var(--phone-bg); border-top: 1px solid var(--border);
+  }
+  .omnibox {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 24px;
+    padding: 6px 8px; display: flex; align-items: center; gap: 6px;
+  }
+  .icon-btn {
+    width: 34px; height: 34px; border-radius: 50%; border: none; background: var(--surface-2);
+    color: var(--text); cursor: pointer; font-size: 15px; display: flex; align-items: center; justify-content: center;
+  }
+  .icon-btn.listening { background: var(--coral); animation: pulse 1s infinite; }
+  @keyframes pulse { 0% { transform: scale(1); } 50% { transform: scale(1.08); } 100% { transform: scale(1); } }
+  .omnibox input {
+    flex: 1; background: transparent; border: none; outline: none; color: var(--text);
+    font-size: 13.5px; padding: 4px;
+  }
+  .send-btn {
+    background: var(--mint); color: #04130d; border: none; border-radius: 99px;
+    padding: 7px 13px; font-size: 12.5px; font-weight: 800; cursor: pointer;
+  }
+
+  /* Bottom Navigation */
+  .bottom-nav {
+    height: 62px; background: #0e121c; border-top: 1px solid var(--border);
+    display: grid; grid-template-columns: repeat(4, 1fr); padding: 4px 8px;
+  }
+  .nav-item {
+    background: transparent; border: none; color: var(--muted); cursor: pointer;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 2px; font-size: 11px; font-weight: 600; border-radius: 12px;
+  }
+  .nav-item.active { color: var(--mint); background: var(--mint-dim); }
+  .nav-icon { font-size: 16px; }
+
+  /* Brain / Today / Settings Helpers */
+  .search-input {
+    width: 100%; background: var(--surface); border: 1px solid var(--border); color: var(--text);
+    padding: 10px 14px; border-radius: 14px; font-size: 13px; outline: none;
+  }
+  .filter-row { display: flex; gap: 6px; overflow-x: auto; padding: 2px 0; flex-shrink: 0; }
+  .filter-row::-webkit-scrollbar { display: none; }
+  .filter-chip {
+    background: var(--surface); border: 1px solid var(--border); color: var(--muted);
+    padding: 5px 11px; border-radius: 99px; font-size: 11.5px; font-weight: 600; cursor: pointer; white-space: nowrap;
+  }
+  .filter-chip.active { background: var(--mint-dim); color: var(--mint); border-color: var(--mint); }
+  .vault-item {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 11px 13px;
+  }
+  .row-between { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .switch-pill {
+    width: 42px; height: 24px; border-radius: 99px; background: var(--mint); position: relative; cursor: pointer; border: none;
+  }
+  .switch-pill.off { background: #334155; }
+  .switch-knob {
+    width: 18px; height: 18px; background: #fff; border-radius: 50%; position: absolute; top: 3px; right: 3px; transition: 0.15s;
+  }
+  .switch-pill.off .switch-knob { right: 21px; }
+
+  /* Biometric Overlay + Toast */
+  .lock-overlay {
+    position: absolute; inset: 0; background: rgba(7, 9, 14, 0.96); backdrop-filter: blur(12px);
+    z-index: 30; display: none; flex-direction: column; justify-content: center; align-items: center;
+    padding: 28px; text-align: center;
+  }
+  .lock-overlay.active { display: flex; }
+  .toast {
+    position: absolute; top: 82px; left: 16px; right: 16px; background: #1e293b;
+    border: 1px solid var(--mint); color: var(--text); padding: 9px 12px; border-radius: 12px;
+    font-size: 12px; z-index: 25; display: none; box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+  }
+</style>
+</head>
+<body>
+
+  <!-- Interactive Phone Frame -->
+  <div class="phone">
+    <div class="status-bar"><span>12:05</span><span>5G • 🔋 84%</span></div>
+
+    <div class="top-bar">
+      <div class="brand">
+        <span class="brand-name">Orbit</span>
+        <span id="trustPill" class="trust-pill">🔒 Offline</span>
+      </div>
+      <div class="top-actions">
+        <button class="chip-btn" onclick="switchTab(2)">⚡ 2 Nudges</button>
+        <button class="chip-btn" onclick="openBiometricLock()">🔐 Lock</button>
+      </div>
+    </div>
+
+    <div id="toast" class="toast"></div>
+
+    <!-- Biometric Vault Overlay -->
+    <div id="lockOverlay" class="lock-overlay">
+      <div style="font-size:44px;margin-bottom:12px;">🔐</div>
+      <h3 style="margin:0 0 8px;">Orbit Vault Locked</h3>
+      <p style="font-size:13px;color:var(--muted);margin:0 0 22px;line-height:1.5;">
+        SQLCipher AES-256 encrypted. Authenticate with your fingerprint or PIN to open your private PA.
+      </p>
+      <button class="btn-primary" style="padding:12px 24px;font-size:14px;border-radius:14px;" onclick="unlockVault()">
+        Unlock with Fingerprint / PIN
+      </button>
+    </div>
+
+    <!-- TAB 1: ASK (Conversational Stream + Sticky Omnibox) -->
+    <div id="tab-0" class="screen active">
+      <div class="nudge-strip">
+        <div class="nudge-card" onclick="runPrompt('Amit birthday gift idea')">
+          <div class="nudge-title">🎂 Amit B'day in 3 days</div>
+          <div class="nudge-sub">Last gift: Titan Watch (2025)</div>
+        </div>
+        <div class="nudge-card" onclick="runPrompt('Pending CA & bills')">
+          <div class="nudge-title">💸 CA Fee ₹5,000 due Thu</div>
+          <div class="nudge-sub">Tap to review or pay</div>
+        </div>
+        <div class="nudge-card" onclick="runPrompt('Friends I have not met')">
+          <div class="nudge-title">👋 Rahul • 6 months ago</div>
+          <div class="nudge-sub">Haven't caught up since June</div>
+        </div>
+      </div>
+
+      <div id="chatFeed" style="display:flex;flex-direction:column;gap:10px;">
+        <div class="bubble-ai">
+          <div class="ai-meta"><span>ORBIT • LOCAL PA</span><span>Cat A</span></div>
+          Hey! Dump any thought, snap a bill, or ask me to find anything on your phone. Everything stays encrypted here.
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 2: BRAIN (Memory Vault + Zero-Duplicate Phone Finder) -->
+    <div id="tab-1" class="screen">
+      <input id="brainSearch" class="search-input" placeholder="🔍 Search notes, secrets, ₹ bills, photos, files..." oninput="renderBrain()" />
+      <div class="filter-row">
+        <button class="filter-chip active" onclick="setBrainFilter('all', this)">All</button>
+        <button class="filter-chip" onclick="setBrainFilter('secret', this)">🔒 Secrets</button>
+        <button class="filter-chip" onclick="setBrainFilter('financial', this)">💸 Money</button>
+        <button class="filter-chip" onclick="setBrainFilter('photo', this)">🖼️ Photos (Cat B)</button>
+        <button class="filter-chip" onclick="setBrainFilter('file', this)">📁 Files (Cat B)</button>
+        <button class="filter-chip" onclick="setBrainFilter('people', this)">👥 People</button>
+      </div>
+      <div id="financeKpi" class="vault-item" style="background:var(--mint-dim);border-color:rgba(52,211,153,0.3);display:none;">
+        <div style="font-size:12px;font-weight:700;color:var(--mint);">Monthly Spend Tracked: ₹7,450 • Unpaid: ₹5,000</div>
+      </div>
+      <div id="brainList" style="display:flex;flex-direction:column;gap:8px;"></div>
+    </div>
+
+    <!-- TAB 3: TODAY (Daily Autopilot + Study Planner) -->
+    <div id="tab-2" class="screen">
+      <div class="vault-item" style="background:var(--indigo-dim);border-color:rgba(129,140,248,0.3);">
+        <div style="font-size:12px;font-weight:700;color:var(--indigo);margin-bottom:4px;">✦ MORNING BRIEFING</div>
+        <div style="font-size:13px;line-height:1.4;">3 items today • 1 Google Calendar clash at 3 PM • Study block ready at 6:00 PM.</div>
+      </div>
+
+      <div class="vault-item">
+        <div class="row-between">
+          <div>
+            <div style="font-size:13px;font-weight:700;">⏰ 06:30 AM — Wake Up Alarm</div>
+            <div style="font-size:11px;color:var(--muted);">Category B • Clock App (SKIP_UI)</div>
+          </div>
+          <span class="trust-pill">Active</span>
+        </div>
+      </div>
+
+      <div class="vault-item">
+        <div class="row-between">
+          <div>
+            <div style="font-size:13px;font-weight:700;">💼 02:30 PM — Office Sprint Sync</div>
+            <div style="font-size:11px;color:var(--muted);">Category B • Synced Google Calendar (Read-Only)</div>
+          </div>
+          <span class="chip-btn">Synced</span>
+        </div>
+      </div>
+
+      <div class="vault-item" id="reminderItem">
+        <div class="row-between">
+          <div>
+            <div style="font-size:13px;font-weight:700;">🔔 06:00 PM — Send GST Invoice to CA</div>
+            <div style="font-size:11px;color:var(--muted);">Category A • WorkManager Notification</div>
+          </div>
+          <button class="btn-primary" onclick="markTaskDone()">Done ✓</button>
+        </div>
+      </div>
+
+      <div class="vault-item">
+        <div style="font-size:13px;font-weight:700;margin-bottom:6px;">📚 Study Autopilot</div>
+        <div style="font-size:12px;color:var(--muted);margin-bottom:10px;">Operating Systems • Exam in 5 days • 60 mins/day</div>
+        <button class="btn-primary" style="width:100%;" onclick="scheduleStudyPlan()">+ Schedule All 5 Blocks Silently</button>
+      </div>
+    </div>
+
+    <!-- TAB 4: YOU (Privacy & Controls) -->
+    <div id="tab-3" class="screen">
+      <div class="vault-item row-between">
+        <div>
+          <div style="font-size:13px;font-weight:700;">Biometric Vault Lock</div>
+          <div style="font-size:11px;color:var(--muted);">Locks automatically after 60s background</div>
+        </div>
+        <button class="switch-pill" onclick="toggleSwitch(this, 'Biometric lock')"><span class="switch-knob"></span></button>
+      </div>
+
+      <div class="vault-item row-between">
+        <div>
+          <div style="font-size:13px;font-weight:700;">Strict Offline Mode</div>
+          <div style="font-size:11px;color:var(--muted);">Blocks all outbound network traffic</div>
+        </div>
+        <button class="switch-pill" onclick="toggleOffline(this)"><span class="switch-knob"></span></button>
+      </div>
+
+      <div class="vault-item row-between">
+        <div>
+          <div style="font-size:13px;font-weight:700;">Calendar Clash Shield</div>
+          <div style="font-size:11px;color:var(--muted);">Read-only Google/Office clash detection</div>
+        </div>
+        <button class="switch-pill" onclick="toggleSwitch(this, 'Calendar clash check')"><span class="switch-knob"></span></button>
+      </div>
+
+      <div class="vault-item row-between">
+        <div>
+          <div style="font-size:13px;font-weight:700;">Voice Replies (TTS PA)</div>
+          <div style="font-size:11px;color:var(--muted);">Hands-free spoken confirmations</div>
+        </div>
+        <button class="switch-pill" onclick="toggleSwitch(this, 'Voice replies')"><span class="switch-knob"></span></button>
+      </div>
+
+      <div class="vault-item">
+        <div style="font-size:13px;font-weight:700;margin-bottom:4px;">Private AI Brain</div>
+        <div style="font-size:12px;color:var(--mint);margin-bottom:8px;">● Ready on device (Qwen2.5-0.5B / SmolLM2 Tier)</div>
+        <button class="btn-secondary" style="width:100%;margin-bottom:8px;" onclick="showToast('Exported AES-256 encrypted orbit_2026.orbitbackup')">
+          Export Encrypted Backup (.orbitbackup)
+        </button>
+        <button class="btn-danger" onclick="showToast('Vault wipe requires fingerprint confirmation.')">
+          Wipe All Local Vault Data
+        </button>
+      </div>
+
+      <div id="devBox" class="vault-item" style="display:none;border-color:var(--indigo);">
+        <div style="font-size:12px;font-weight:700;color:var(--indigo);">Developer Diagnostics (Hidden)</div>
+        <div style="font-size:11px;color:var(--muted);margin-top:4px;">DB v4 SQLCipher • Peak PSS: 333.7 MB • Speed: 26.75 tok/s • 0 Parse Failures</div>
+      </div>
+
+      <div style="text-align:center;font-size:11px;color:var(--muted);padding:6px;cursor:pointer;" onclick="tapVersion()">
+        Orbit v1.0-genz (Tap 3x for Developer Diagnostics)
+      </div>
+    </div>
+
+    <!-- Sticky Multimodal Omnibox (visible on Ask tab) -->
+    <div id="omniboxWrap" class="omnibox-wrap">
+      <div class="omnibox">
+        <button class="icon-btn" title="Scan Camera (OCR)" onclick="simulateCameraScan()">📷</button>
+        <button class="icon-btn" title="Attach PDF / File" onclick="simulatePdfImport()">📎</button>
+        <input id="omniInput" placeholder="Dump anything, ask, or command..." onkeydown="if(event.key==='Enter') sendInput()" />
+        <button id="micBtn" class="icon-btn" title="Voice Input" onclick="simulateVoice()">🎙️</button>
+        <button class="send-btn" onclick="sendInput()">↑</button>
+      </div>
+    </div>
+
+    <!-- Fixed Bottom Navigation -->
+    <div class="bottom-nav">
+      <button class="nav-item active" onclick="switchTab(0)"><span class="nav-icon">✨</span>Ask</button>
+      <button class="nav-item" onclick="switchTab(1)"><span class="nav-icon">🧠</span>Brain</button>
+      <button class="nav-item" onclick="switchTab(2)"><span class="nav-icon">📅</span>Today</button>
+      <button class="nav-item" onclick="switchTab(3)"><span class="nav-icon">🔒</span>You</button>
+    </div>
+  </div>
+
+  <!-- Right Interactive Test Script Panel -->
+  <div class="guide-panel">
+    <h2>Test Every UI Element & Response</h2>
+    <p>Tap any scenario below (or type directly into Orbit's bottom bar) to see how Categories <b>A</b> (Orbit), <b>B</b> (Android), and <b>C</b> (External Apps) work seamlessly together.</p>
+
+    <button class="prompt-btn" onclick="runPrompt('Meet Rahul tomorrow 3 PM')">
+      <span>📅 "Meet Rahul tomorrow 3 PM" (Clash Check)</span><span class="cat-tag">A + B</span>
+    </button>
+    <button class="prompt-btn" onclick="runPrompt('Find my Goa beach pics')">
+      <span>🖼️ "Find my Goa beach pics" (0 Copies)</span><span class="cat-tag">A + B + C</span>
+    </button>
+    <button class="prompt-btn" onclick="runPrompt('Paid ₹850 for dinner with Rohan')">
+      <span>💸 "Paid ₹850 for dinner with Rohan"</span><span class="cat-tag">A</span>
+    </button>
+    <button class="prompt-btn" onclick="runPrompt('Call Advocate Verma')">
+      <span>📞 "Call Advocate Verma" / WhatsApp</span><span class="cat-tag">B + C</span>
+    </button>
+    <button class="prompt-btn" onclick="runPrompt('Take me to Fortis Hospital')">
+      <span>📍 "Take me to Fortis Hospital"</span><span class="cat-tag">A + C</span>
+    </button>
+    <button class="prompt-btn" onclick="runPrompt('What is my SBI NetBanking PIN?')">
+      <span>🔑 "What is my SBI NetBanking PIN?"</span><span class="cat-tag">A + Biometric</span>
+    </button>
+    <button class="prompt-btn" onclick="runPrompt('What is my passport number?')">
+      <span>🛡️ Hallucination Test (Not Saved Yet)</span><span class="cat-tag">Faithful Gate</span>
+    </button>
+    <button class="prompt-btn" onclick="simulateCameraScan()">
+      <span>📷 Tap Camera: Snap crumpled receipt</span><span class="cat-tag">B + A OCR</span>
+    </button>
+    <button class="prompt-btn" onclick="simulatePdfImport()">
+      <span>📎 Tap Attach: Import Rent Lease PDF</span><span class="cat-tag">B + A PDF</span>
+    </button>
+    <button class="prompt-btn" onclick="simulateVoice()">
+      <span>🎙️ Tap Mic: Hinglish voice command</span><span class="cat-tag">Offline Voice</span>
+    </button>
+
+    <div class="legend">
+      <b>Product Principles Active:</b><br/>
+      • <b>Cat A:</b> Memory, Knowledge Graph, Secrets, Assistant UI<br/>
+      • <b>Cat B:</b> CalendarContract, MediaStore, ContactsContract, Alarms<br/>
+      • <b>Cat C:</b> Gallery, Dialer, WhatsApp, Maps, PDF Viewer handoffs
+    </div>
+  </div>
+
+<script>
+  const chatFeed = document.getElementById('chatFeed');
+  const screenAsk = document.getElementById('tab-0');
+  let brainFilter = 'all';
+  let secretUnlocked = false;
+  let versionTaps = 0;
+
+  const vaultData = [
+    { id: 1, type: 'secret', title: 'SBI NetBanking PIN', body: 'PIN: 4920 • Customer ID: 882104', tag: 'SECRET' },
+    { id: 2, type: 'financial', title: 'CA Consultancy Fee', body: '₹5,000 pending • Due Thursday • Tax Deductible', tag: 'FINANCE' },
+    { id: 3, type: 'financial', title: 'FreshMart Groceries', body: '₹2,450 paid via UPI • Dec 08', tag: 'FINANCE' },
+    { id: 4, type: 'photo', title: 'IMG_2025_GOA_01.jpg', body: 'Indexed from MediaStore (0 duplicates) • Tap to view in Gallery', tag: 'GALLERY ↗' },
+    { id: 5, type: 'file', title: 'Rent_Lease_2027.pdf', body: 'Downloads/ • Renewal due Mar 15, 2027 • Tap to open PDF Viewer', tag: 'FILE ↗' },
+    { id: 6, type: 'people', title: 'Amit Sharma (Friend)', body: 'Birthday: Dec 13 • Last gift: Titan Watch • Prefers black coffee', tag: 'PEOPLE' }
+  ];
+
+  function switchTab(idx) {
+    document.querySelectorAll('.screen').forEach((s, i) => s.classList.toggle('active', i === idx));
+    document.querySelectorAll('.nav-item').forEach((n, i) => n.classList.toggle('active', i === idx));
+    document.getElementById('omniboxWrap').style.display = idx === 0 ? 'block' : 'none';
+    if (idx === 1) renderBrain();
+  }
+
+  function showToast(msg) {
+    const t = document.getElementById('toast');
+    t.textContent = msg;
+    t.style.display = 'block';
+    setTimeout(() => { t.style.display = 'none'; }, 2800);
+  }
+
+  function addMessage(userText, aiHtml, badge = 'Cat A') {
+    switchTab(0);
+    if (userText) {
+      const u = document.createElement('div');
+      u.className = 'bubble-user';
+      u.textContent = userText;
+      chatFeed.appendChild(u);
+    }
+    const a = document.createElement('div');
+    a.className = 'bubble-ai';
+    a.innerHTML = `<div class="ai-meta"><span>ORBIT • LOCAL PA</span><span>${badge}</span></div>${aiHtml}`;
+    chatFeed.appendChild(a);
+    screenAsk.scrollTop = screenAsk.scrollHeight;
+  }
+
+  function sendInput() {
+    const inp = document.getElementById('omniInput');
+    const val = inp.value.trim();
+    if (!val) return;
+    inp.value = '';
+    runPrompt(val);
+  }
+
+  function runPrompt(text) {
+    const low = text.toLowerCase();
+    if (low.includes('rahul') && low.includes('3 pm')) {
+      addMessage(text, `
+        I checked your Orbit tasks <b>and</b> synced Google Calendar (Read-Only):
+        <div class="inline-card">
+          <b>📅 Meetup: Rahul</b><br/>
+          <span style="font-size:12px;color:var(--muted);">Tomorrow • 3:00 PM – 3:30 PM</span>
+          <div class="clash-banner">⚠️ Clashes with "Office Sprint Sync" (2:30–3:30 PM)</div>
+          <div class="card-actions">
+            <button class="btn-primary" onclick="showToast('Added Meetup: Rahul at 4:00 PM silently via CalendarContract!')">Move to 4:00 PM</button>
+            <button class="btn-secondary" onclick="showToast('Added at 3:00 PM via CalendarContract.')">Add Anyway</button>
+          </div>
+        </div>
+      `, 'Cat A + B');
+    } else if (low.includes('goa') || low.includes('pics') || low.includes('photo')) {
+      addMessage(text, `
+        Found <b>4 matching photos</b> via Android MediaStore (<b>0 copies created</b>):
+        <div class="thumb-row">
+          <div class="thumb" onclick="showToast('Opening IMG_GOA_01.jpg in System Gallery ↗')">🏖️<span>Goa_01</span></div>
+          <div class="thumb" onclick="showToast('Opening IMG_GOA_02.jpg in System Gallery ↗')">🌅<span>Sunset</span></div>
+          <div class="thumb" onclick="showToast('Opening IMG_GOA_03.jpg in System Gallery ↗')">🌴<span>Beach</span></div>
+          <div class="thumb" onclick="showToast('Opening IMG_GOA_04.jpg in System Gallery ↗')">🛵<span>Scooter</span></div>
+        </div>
+        <div style="font-size:11px;color:var(--muted);margin-top:6px;">Tap any thumbnail to view full resolution in Gallery.</div>
+      `, 'Cat A + B + C');
+    } else if (low.includes('850') || low.includes('paid') || low.includes('spent')) {
+      addMessage(text, `
+        Done! Logged <b>₹850.00</b> under Dining and updated <b>Rohan</b>'s last-met date to today.
+        <div class="inline-card">
+          <b>💸 Expense Logged:</b> ₹850.00 • Dinner (Rohan)<br/>
+          <span style="font-size:12px;color:var(--mint);">Monthly total updated: ₹8,300.00</span>
+        </div>
+      `, 'Cat A Finance + People');
+    } else if (low.includes('call') || low.includes('verma') || low.includes('message')) {
+      addMessage(text, `
+        Found <b>Advocate Verma</b> in your Android Contacts (Cat B):
+        <div class="inline-card">
+          <b>👤 Advocate R. Verma</b><br/>
+          <span style="font-size:12px;color:var(--muted);">+91 98XXX X4210 • Legal Counsel</span>
+          <div class="card-actions">
+            <button class="btn-primary" onclick="showToast('Opening Phone Dialer (ACTION_DIAL) with +91 98XXX X4210 ↗')">📞 Call</button>
+            <button class="btn-secondary" onclick="showToast('Opening WhatsApp chat with Advocate Verma ↗')">💬 WhatsApp</button>
+          </div>
+        </div>
+      `, 'Cat B + C');
+    } else if (low.includes('fortis') || low.includes('navigate') || low.includes('take me')) {
+      addMessage(text, `
+        Ready to start navigation:
+        <div class="inline-card">
+          <b>📍 Fortis Memorial Hospital</b><br/>
+          <span style="font-size:12px;color:var(--muted);">Sector 44 • ~22 mins</span>
+          <div class="card-actions">
+            <button class="btn-primary" onclick="showToast('Launching Google Maps (geo:0,0?q=Fortis+Hospital) ↗')">Start Navigation ↗</button>
+          </div>
+        </div>
+      `, 'Cat C Maps');
+    } else if (low.includes('sbi') || low.includes('pin')) {
+      addMessage(text, `
+        Found your encrypted secret record:
+        <div class="inline-card">
+          <b>🔒 SBI NetBanking PIN</b><br/>
+          <span id="chatPin" style="font-size:13px;letter-spacing:2px;">PIN: ••••</span>
+          <div class="card-actions">
+            <button class="btn-primary" onclick="document.getElementById('chatPin').textContent='PIN: 4920';showToast('Fingerprint verified • Unmasked for 15s')">👁️ Reveal with Fingerprint</button>
+          </div>
+        </div>
+      `, 'Cat A Secret');
+    } else if (low.includes('passport')) {
+      addMessage(text, `I checked your encrypted vault and FTS index, and <b>I don't have a saved record of your passport number yet</b>. Snap a photo or type it anytime and I'll lock it safely.`, 'Faithfulness Gate');
+    } else if (low.includes('amit')) {
+      addMessage(text, `Amit Sharma's birthday is in <b>3 days (Dec 13)</b>. Last Diwali you gave him a <b>Titan Watch</b>, and he prefers black coffee. Want a reminder to pick up something new?`, 'Cat A People');
+    } else {
+      addMessage(text, `Got it — saved and indexed locally in your encrypted Knowledge Graph so you don't have to remember it.`, 'Cat A');
+    }
+  }
+
+  function simulateCameraScan() {
+    addMessage('📷 [Scanned Receipt Photo]', `
+      Extracted text offline via <b>ML Kit OCR</b>:
+      <div class="inline-card">
+        <b>🧾 Café Brew</b> • <b>₹420.00</b><br/>
+        <span style="font-size:12px;color:var(--muted);">Date: Dec 10, 2026 • Dining</span>
+        <div class="card-actions">
+          <button class="btn-primary" onclick="showToast('Saved Café Brew ₹420 to encrypted Finance Ledger!')">Save Expense</button>
+          <button class="btn-secondary" onclick="showToast('Discarded raw image; kept only structured ₹420 receipt.')">Discard Photo</button>
+        </div>
+      </div>
+    `, 'Cat B OCR → Cat A');
+  }
+
+  function simulatePdfImport() {
+    addMessage('📎 [Attached Rent_Lease_2027.pdf]', `
+      Read 3 pages offline via <b>PdfRenderer + ML Kit OCR</b>:
+      <div class="inline-card">
+        <b>⚖️ Legal Deadline Detected</b><br/>
+        <span style="font-size:12px;color:var(--muted);">11-Month Lease Renewal • Due: <b>Mar 15, 2027</b></span>
+        <div class="card-actions">
+          <button class="btn-primary" onclick="showToast('Saved to Legal Vault + set reminder 14 days before!')">Save + Remind 14d Before</button>
+        </div>
+      </div>
+    `, 'Cat B PDF → Cat A Legal');
+  }
+
+  function simulateVoice() {
+    const btn = document.getElementById('micBtn');
+    btn.classList.add('listening');
+    showToast('🎙️ Listening offline: "Kal subah 6 baje alarm laga do..."');
+    setTimeout(() => {
+      btn.classList.remove('listening');
+      addMessage('🎙️ "Kal subah 6 baje alarm laga do"', `
+        Normalized Hinglish offline → Ready to set:
+        <div class="inline-card">
+          <b>⏰ Alarm • 06:00 AM</b> (Tomorrow)<br/>
+          <div class="card-actions">
+            <button class="btn-primary" onclick="showToast('Alarm set silently via Clock App (EXTRA_SKIP_UI = true)!')">Confirm Alarm</button>
+          </div>
+        </div>
+      `, 'Offline Voice → Cat B');
+    }, 950);
+  }
+
+  function setBrainFilter(type, el) {
+    brainFilter = type;
+    document.querySelectorAll('.filter-chip').forEach(c => c.classList.remove('active'));
+    el.classList.add('active');
+    renderBrain();
+  }
+
+  function renderBrain() {
+    const q = document.getElementById('brainSearch').value.toLowerCase();
+    document.getElementById('financeKpi').style.display = brainFilter === 'financial' ? 'block' : 'none';
+    const list = document.getElementById('brainList');
+    list.innerHTML = '';
+    vaultData
+      .filter(item => (brainFilter === 'all' || item.type === brainFilter))
+      .filter(item => !q || item.title.toLowerCase().includes(q) || item.body.toLowerCase().includes(q))
+      .forEach(item => {
+        const div = document.createElement('div');
+        div.className = 'vault-item';
+        const isSecret = item.type === 'secret' && !secretUnlocked;
+        const bodyText = isSecret ? '•••••••••••••••••••• (Tap Reveal)' : item.body;
+        const actionHtml = item.type === 'secret'
+          ? `<button class="chip-btn" onclick="secretUnlocked=!secretUnlocked;renderBrain();showToast(secretUnlocked?'Fingerprint verified • Unmasked':'Secrets masked')">${secretUnlocked ? 'Hide' : '👁️ Reveal'}</button>`
+          : (item.type === 'photo' || item.type === 'file'
+              ? `<button class="chip-btn" onclick="showToast('Opening ${item.title} in native Android app ↗')">Open ↗</button>`
+              : `<span class="cat-tag">${item.tag}</span>`);
+        div.innerHTML = `
+          <div class="row-between">
+            <div>
+              <div style="font-size:13px;font-weight:700;">${item.title}</div>
+              <div style="font-size:11.5px;color:var(--muted);margin-top:3px;">${bodyText}</div>
+            </div>
+            ${actionHtml}
+          </div>`;
+        list.appendChild(div);
+      });
+  }
+
+  function markTaskDone() {
+    document.getElementById('reminderItem').style.opacity = '0.5';
+    showToast('Marked done & cancelled pending WorkManager notification.');
+  }
+
+  function scheduleStudyPlan() {
+    showToast('Checked Google Calendar clashes → added 5 Operating Systems study blocks silently!');
+  }
+
+  function toggleSwitch(btn, name) {
+    btn.classList.toggle('off');
+    showToast(`${name}: ${btn.classList.contains('off') ? 'OFF' : 'ON'}`);
+  }
+
+  function toggleOffline(btn) {
+    btn.classList.toggle('off');
+    const isOff = btn.classList.contains('off');
+    const pill = document.getElementById('trustPill');
+    pill.textContent = isOff ? '🌐 Model Download Allowed' : '🔒 Offline';
+    pill.classList.toggle('warn', isOff);
+    showToast(`Strict Offline Mode: ${isOff ? 'OFF' : 'ON'}`);
+  }
+
+  function openBiometricLock() { document.getElementById('lockOverlay').classList.add('active'); }
+  function unlockVault() { document.getElementById('lockOverlay').classList.remove('active'); showToast('Vault unlocked via Fingerprint!'); }
+  function tapVersion() {
+    versionTaps++;
+    if (versionTaps >= 3) {
+      document.getElementById('devBox').style.display = 'block';
+      showToast('Developer Diagnostics unlocked!');
+    }
+  }
+
+  renderBrain();
+</script>
+</body>
+</html>

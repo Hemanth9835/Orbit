@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Orbit — Zero-Tab Living Layer</title>
+<style>
+  :root {
+    --bg: #05060a;
+    --phone-bg: #08090f;
+    --text: #f3f5fa;
+    --sub: #8b95ab;
+    --muted: #525d73;
+    --orb-1: #a5b4fc;
+    --orb-2: #6366f1;
+    --orb-3: #1e1b4b;
+    --glow: rgba(99, 102, 241, 0.42);
+    --emerald: #34d399;
+    --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: var(--font);
+    background: radial-gradient(circle at 30% 20%, #101322 0%, var(--bg) 65%);
+    color: var(--text);
+    min-height: 100vh;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    padding: 20px;
+  }
+
+  .stage {
+    display: grid;
+    grid-template-columns: 396px 330px;
+    gap: 36px;
+    align-items: center;
+  }
+  @media (max-width: 820px) {
+    .stage { grid-template-columns: 1fr; justify-items: center; }
+  }
+
+  /* ==================== ZERO-TAB PHONE ==================== */
+  .phone {
+    width: 396px;
+    height: 820px;
+    background: var(--phone-bg);
+    border-radius: 44px;
+    border: 6px solid #171a24;
+    box-shadow: 0 40px 100px rgba(0,0,0,0.82), 0 0 0 1px rgba(255,255,255,0.06);
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    position: relative;
+    overflow: hidden;
+    padding: 18px 20px 22px;
+  }
+
+  .ambient {
+    position: absolute;
+    width: 320px; height: 320px;
+    border-radius: 50%;
+    top: 26%; left: 50%;
+    transform: translate(-50%, -50%);
+    background: radial-gradient(circle, var(--glow) 0%, transparent 70%);
+    filter: blur(44px);
+    pointer-events: none;
+  }
+
+  .top-bar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    z-index: 2;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .call-btn {
+    width: 34px; height: 34px; border-radius: 50%;
+    border: 1px solid rgba(255,255,255,0.08);
+    background: rgba(255,255,255,0.03);
+    color: var(--sub);
+    font-size: 14px;
+    cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .call-btn:hover { color: #fff; border-color: rgba(255,255,255,0.22); }
+
+  /* LIVING ORB + EPHEMERAL ON-THE-FLY SURFACE */
+  .center {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 20px;
+    z-index: 2;
+    text-align: center;
+  }
+
+  .orb {
+    width: 124px; height: 124px;
+    border-radius: 50%;
+    background: radial-gradient(circle at 32% 28%, var(--orb-1), var(--orb-2) 52%, var(--orb-3) 95%);
+    box-shadow: 0 0 55px var(--glow), inset 0 0 22px rgba(255,255,255,0.22);
+    animation: breathe 4s infinite ease-in-out;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .orb.listening { animation: listen 1s infinite ease-in-out; }
+  @keyframes breathe { 0%,100% { transform: scale(1); } 50% { transform: scale(1.06); } }
+  @keyframes listen { 0%,100% { transform: scale(1); } 50% { transform: scale(1.13); } }
+
+  .user-echo { font-size: 12.5px; color: var(--sub); font-style: italic; min-height: 16px; }
+  .whisper {
+    font-size: 17px;
+    font-weight: 500;
+    line-height: 1.42;
+    letter-spacing: -0.01em;
+    color: var(--text);
+    padding: 0 6px;
+  }
+
+  /* EPHEMERAL ON-THE-FLY CARDS / PILLS */
+  .fly-zone {
+    width: 100%;
+    min-height: 185px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    justify-content: center;
+  }
+
+  .fly-pill {
+    width: 100%;
+    background: rgba(20, 24, 36, 0.9);
+    backdrop-filter: blur(14px);
+    border: 1px solid rgba(255,255,255,0.11);
+    border-radius: 18px;
+    padding: 13px 15px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    text-align: left;
+    animation: rise 0.25s ease-out;
+  }
+  .fly-pill.confirmed {
+    border-color: rgba(52, 211, 153, 0.45);
+    background: rgba(52, 211, 153, 0.08);
+  }
+  @keyframes rise {
+    from { opacity: 0; transform: translateY(10px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  .fp-tag { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: #a5b4fc; }
+  .fp-title { font-size: 15px; font-weight: 600; color: #fff; margin-top: 2px; }
+  .fp-sub { font-size: 12px; color: var(--sub); margin-top: 2px; }
+
+  .pill-btn {
+    border: none;
+    background: #fff;
+    color: #08090f;
+    font-size: 12px;
+    font-weight: 700;
+    padding: 8px 13px;
+    border-radius: 999px;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .pill-btn.ghost {
+    background: rgba(255,255,255,0.08);
+    color: var(--text);
+  }
+
+  .switch {
+    width: 42px; height: 24px; border-radius: 999px;
+    background: rgba(52,211,153,0.35);
+    position: relative; cursor: pointer; transition: 0.2s;
+    flex-shrink: 0;
+  }
+  .switch::after {
+    content: ""; position: absolute; top: 3px; left: 21px;
+    width: 18px; height: 18px; border-radius: 50%; background: var(--emerald);
+    transition: 0.2s;
+  }
+  .switch.off { background: rgba(255,255,255,0.1); }
+  .switch.off::after { left: 3px; background: var(--sub); }
+
+  .input-bar { z-index: 2; }
+  .quiet-input {
+    width: 100%;
+    background: rgba(255,255,255,0.045);
+    border: 1px solid rgba(255,255,255,0.09);
+    border-radius: 999px;
+    padding: 13px 18px;
+    color: #fff;
+    font-size: 14px;
+    outline: none;
+  }
+  .quiet-input::placeholder { color: var(--muted); }
+  .quiet-input:focus { border-color: rgba(255,255,255,0.25); }
+
+  /* ==================== SIDE CONTROLS ==================== */
+  .controls { display: flex; flex-direction: column; gap: 10px; }
+  .c-title { font-size: 15px; font-weight: 700; }
+  .c-sub { font-size: 12px; color: var(--sub); line-height: 1.45; margin-bottom: 4px; }
+  .m-btn {
+    text-align: left;
+    background: rgba(255,255,255,0.03);
+    border: 1px solid rgba(255,255,255,0.08);
+    border-radius: 14px;
+    padding: 11px 13px;
+    color: var(--text);
+    cursor: pointer;
+    transition: all 0.15s;
+  }
+  .m-btn:hover { border-color: rgba(129,140,248,0.5); background: rgba(255,255,255,0.06); }
+  .m-tag { font-size: 11px; font-weight: 700; color: #a5b4fc; margin-bottom: 2px; }
+  .m-txt { font-size: 12px; color: var(--sub); }
+</style>
+</head>
+<body>
+
+<div class="stage">
+  <!-- ==================== ZERO-TAB PHONE ==================== -->
+  <div class="phone">
+    <div class="ambient"></div>
+
+    <div class="top-bar">
+      <span>23:18</span>
+      <button class="call-btn" title="Call Orbit" onclick="say('I\'m on the line — talk to me.', '')">📞</button>
+    </div>
+
+    <div class="center">
+      <div id="orb" class="orb" title="Tap to speak" onclick="tapOrb()"></div>
+      <div>
+        <div id="userEcho" class="user-echo"></div>
+        <div id="whisper" class="whisper">Ask me anything—your day, your notes, or just talk.</div>
+      </div>
+      <div id="flyZone" class="fly-zone"></div>
+    </div>
+
+    <div class="input-bar">
+      <input id="input" class="quiet-input" placeholder="Ask about today, notes, alarms..." onkeydown="if(event.key==='Enter') handleInput()" />
+    </div>
+  </div>
+
+  <!-- ==================== ON-THE-FLY MOMENTS ==================== -->
+  <div class="controls">
+    <div class="c-title">Zero-Tab, On-The-Fly UI</div>
+    <div class="c-sub">No fixed tabs. Pills and cards materialize <strong>only</strong> when relevant to what you just asked, then dissolve when you move on.</div>
+
+    <button class="m-btn" onclick="trigger('schedule')">
+      <div class="m-tag">☀️ "What's the schedule for today?"</div>
+      <div class="m-txt">Shows 6:00 AM Gym alarm pill (live toggle) + 12:00 PM Meeting pill on the fly.</div>
+    </button>
+
+    <button class="m-btn" onclick="trigger('note')">
+      <div class="m-tag">📝 "What did I write about the pitch deck?"</div>
+      <div class="m-txt">Pops up "Are you referring to this note?" right in place.</div>
+    </button>
+
+    <button class="m-btn" onclick="trigger('alarm')">
+      <div class="m-tag">⏰ "Set an alarm for 6:30 AM"</div>
+      <div class="m-txt">Instant 1-tap alarm confirmation pill right under the orb.</div>
+    </button>
+
+    <button class="m-btn" onclick="trigger('clear')">
+      <div class="m-tag">✨ Move On (Dissolve)</div>
+      <div class="m-txt">Watch the screen return to pure calm when you switch back to chatting.</div>
+    </button>
+  </div>
+</div>
+
+<script>
+  let gymAlarmOn = true;
+
+  function say(text, flyHtml, echo = '') {
+    document.getElementById('userEcho').textContent = echo ? `"${echo}"` : '';
+    document.getElementById('whisper').textContent = text;
+    document.getElementById('flyZone').innerHTML = flyHtml || '';
+  }
+
+  function trigger(type) {
+    if (type === 'schedule') {
+      say(
+        "Gym at 6:00 AM — alarm’s already set — and a meeting at 12:00 PM.",
+        `
+        <div class="fly-pill">
+          <div>
+            <div class="fp-tag">⏰ Alarm • Already Set</div>
+            <div class="fp-title">6:00 AM — Gym</div>
+            <div class="fp-sub">Rings in 6h 42m</div>
+          </div>
+          <div id="gymSw" class="switch ${gymAlarmOn ? '' : 'off'}" onclick="toggleGym()"></div>
+        </div>
+        <div class="fly-pill">
+          <div>
+            <div class="fp-tag">📅 Calendar</div>
+            <div class="fp-title">12:00 PM — Team Sync</div>
+            <div class="fp-sub">Nudge set for 11:45 AM</div>
+          </div>
+          <button class="pill-btn ghost" onclick="this.textContent='✓ Opened'">Open</button>
+        </div>
+        `,
+        "What is the schedule for today?"
+      );
+    } else if (type === 'note') {
+      say(
+        "Are you referring to this note from yesterday?",
+        `
+        <div class="fly-pill">
+          <div>
+            <div class="fp-tag">📝 Note • Yesterday</div>
+            <div class="fp-title">Orbit Pitch Deck</div>
+            <div class="fp-sub">Lead with the 15-day bonding curve & zero-tab living orb.</div>
+          </div>
+          <button class="pill-btn" onclick="this.textContent='✓ Yes'">Yes</button>
+        </div>
+        `,
+        "What did I write about the pitch deck?"
+      );
+    } else if (type === 'alarm') {
+      say(
+        "6:30 AM alarm ready — lock it in?",
+        `
+        <div id="alPill" class="fly-pill">
+          <div>
+            <div class="fp-tag">⏰ New Alarm</div>
+            <div class="fp-title">6:30 AM</div>
+            <div class="fp-sub">Tomorrow morning</div>
+          </div>
+          <button class="pill-btn" onclick="confirmAl()">Set</button>
+        </div>
+        `,
+        "Set an alarm for 6:30 AM"
+      );
+    } else if (type === 'clear') {
+      say("Alright, cleared the clutter. What else is on your mind?", "", "Okay, thanks");
+    }
+  }
+
+  function toggleGym() {
+    gymAlarmOn = !gymAlarmOn;
+    document.getElementById('gymSw').classList.toggle('off', !gymAlarmOn);
+  }
+
+  function confirmAl() {
+    const p = document.getElementById('alPill');
+    p.classList.add('confirmed');
+    p.querySelector('.pill-btn').textContent = '✓ Set';
+    document.getElementById('whisper').textContent = "Done. I'll wake you at 6:30.";
+  }
+
+  function tapOrb() {
+    const o = document.getElementById('orb');
+    o.classList.add('listening');
+    document.getElementById('whisper').textContent = "Listening...";
+    setTimeout(() => {
+      o.classList.remove('listening');
+      trigger('schedule');
+    }, 900);
+  }
+
+  function handleInput() {
+    const val = document.getElementById('input').value.trim();
+    if (!val) return;
+    document.getElementById('input').value = '';
+    const l = val.toLowerCase();
+    if (l.includes('schedule') || l.includes('today')) trigger('schedule');
+    else if (l.includes('note') || l.includes('pitch') || l.includes('write')) trigger('note');
+    else if (l.includes('alarm') || l.includes('wake')) trigger('alarm');
+    else say("I hear you. Want me to act on that, or are we just talking it through?", "", val);
+  }
+</script>
+</body>
+</html>

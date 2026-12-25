@@ -94,7 +94,8 @@ class ModelStorage(
             val targetModelFile = File(activeDir, manifest.fileName)
             moveOrReplaceFile(verifiedPartial, targetModelFile)
             activeMetadataFile.writeText(manifest.toJson())
-            partialMetaFile.delete()
+            // Enforce strict 1-active-model-on-disk discipline: purge old backup & temp files immediately
+            clearTemporaryDownloads()
             clearDirectory(backupDir)
             targetModelFile
         } catch (ex: Exception) {

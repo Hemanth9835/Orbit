@@ -15,7 +15,8 @@ class OrbitFoundationTest {
     }
 
     @Test
-    fun versionNameIsDefinedForM0() {
-        assertTrue(BuildConfig.VERSION_NAME.startsWith("0.1.0"))
+    fun versionNameFollowsSemanticVersioning() {
+        assertTrue(Regex("""^\d+\.\d+\.\d+.*$""").matches(BuildConfig.VERSION_NAME))
+        assertTrue(BuildConfig.VERSION_CODE >= 2)
     }
 }

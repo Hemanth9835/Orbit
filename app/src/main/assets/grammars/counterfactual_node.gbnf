@@ -1,0 +1,9 @@
+root ::= "{" ws
+  "\"topic\"" ws ":" ws string ws "," ws
+  "\"critic_angle\"" ws ":" ws string ws "," ws
+  "\"coach_angle\"" ws ":" ws string ws "," ws
+  "\"next_step\"" ws ":" ws string ws
+"}" ws
+
+string ::= "\"" ([^"\\] | "\\" (["\\/bfnrt]))* "\""
+ws ::= [ \t\n\r]*

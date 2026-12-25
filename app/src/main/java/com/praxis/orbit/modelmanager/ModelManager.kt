@@ -1,9 +1,12 @@
 package com.praxis.orbit.modelmanager
 
+import com.praxis.orbit.security.NetworkPolicyMode
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
 import java.io.File
 
 enum class ModelErrorType {
@@ -83,6 +86,7 @@ class ModelManager(
     private val metadataStore: ModelMetadataStore,
     private val appVersion: String,
     private val allowLoopbackHttpForTests: Boolean = false,
+    private val strictOfflineProvider: suspend () -> Boolean = { false },
     private val clockMillis: () -> Long = { System.currentTimeMillis() }
 ) {
     private var candidateManifest: ModelManifest? = null
@@ -231,13 +235,25 @@ class ModelManager(
             return err
         }
 
+        if (strictOfflineProvider()) {
+            val err = ModelInstallState.Error(
+                manifest = candidate,
+                errorType = ModelErrorType.OFFLINE,
+                message = "Strict Offline Mode is enabled. Disable it in You -> Privacy to download models.",
+                resumableBytes = withContext(Dispatchers.IO) { storage.existingPartialBytesFor(candidate) },
+                retryable = false
+            )
+            _state.value = err
+            return err
+        }
+
         val networkType = networkMonitor.currentNetworkType()
         if (networkType == NetworkType.OFFLINE) {
             val err = ModelInstallState.Error(
                 manifest = candidate,
                 errorType = ModelErrorType.OFFLINE,
                 message = "No internet connection. Connect to Wi-Fi or cellular to download the model.",
-                resumableBytes = storage.existingPartialBytesFor(candidate),
+                resumableBytes = withContext(Dispatchers.IO) { storage.existingPartialBytesFor(candidate) },
                 retryable = true
             )
             _state.value = err
@@ -249,16 +265,21 @@ class ModelManager(
                 manifest = candidate,
                 errorType = ModelErrorType.METERED_CONFIRMATION_REQUIRED,
                 message = "Metered connection detected. Confirm cellular/metered download to continue.",
-                resumableBytes = storage.existingPartialBytesFor(candidate),
+                resumableBytes = withContext(Dispatchers.IO) { storage.existingPartialBytesFor(candidate) },
                 retryable = false
             )
             _state.value = err
             return err
         }
 
-        val partialFile = storage.preparePartialFileForManifest(candidate)
-        val remainingBytes = (candidate.sizeBytes - partialFile.length()).coerceAtLeast(0L)
-        if (!storage.hasSufficientStorage(remainingBytes)) {
+        val (partialFile, hasSpace) = withContext(Dispatchers.IO) {
+            val file = storage.preparePartialFileForManifest(candidate)
+            val remainingBytes = (candidate.sizeBytes - file.length()).coerceAtLeast(0L)
+            val hasExistingModel = storage.readInstalledManifest() != null
+            val requiredBytes = if (hasExistingModel) remainingBytes + candidate.sizeBytes else remainingBytes
+            file to storage.hasSufficientStorage(requiredBytes)
+        }
+        if (!hasSpace) {
             val err = ModelInstallState.Error(
                 manifest = candidate,
                 errorType = ModelErrorType.INSUFFICIENT_STORAGE,
@@ -271,7 +292,12 @@ class ModelManager(
         }
 
         return try {
-            val outcome = downloader.download(candidate, partialFile) { progress ->
+            val policyMode = if (strictOfflineProvider()) {
+                NetworkPolicyMode.STRICT_OFFLINE
+            } else {
+                NetworkPolicyMode.MODEL_DOWNLOAD_ONLY
+            }
+            val outcome = downloader.download(candidate, partialFile, policyMode) { progress ->
                 _state.value = ModelInstallState.Downloading(
                     manifest = candidate,
                     downloadedBytes = progress.downloadedBytes,
@@ -330,8 +356,10 @@ class ModelManager(
 
     suspend fun deleteModel(): ModelInstallState {
         downloader.cancelActiveDownload()
-        storage.deleteInstalledModel()
-        storage.clearTemporaryDownloads()
+        withContext(Dispatchers.IO) {
+            storage.deleteInstalledModel()
+            storage.clearTemporaryDownloads()
+        }
         metadataStore.clearInstalledModel()
         return refreshState()
     }
@@ -342,15 +370,19 @@ class ModelManager(
     ): ModelInstallState {
         _state.value = ModelInstallState.Verifying(manifest)
 
-        val verification = verifier.verifyModelFile(
-            file = partialFile,
-            expectedSizeBytes = manifest.sizeBytes,
-            expectedSha256 = manifest.sha256
-        )
+        val verification = withContext(Dispatchers.IO) {
+            verifier.verifyModelFile(
+                file = partialFile,
+                expectedSizeBytes = manifest.sizeBytes,
+                expectedSha256 = manifest.sha256
+            )
+        }
 
         if (verification !is VerificationResult.Valid) {
             // Never keep a corrupt or size-mismatched partial file for resume.
-            storage.clearTemporaryDownloads()
+            withContext(Dispatchers.IO) {
+                storage.clearTemporaryDownloads()
+            }
             val message = when (verification) {
                 is VerificationResult.MissingFile -> "Downloaded file is missing."
                 is VerificationResult.SizeMismatch ->
@@ -370,7 +402,9 @@ class ModelManager(
             return err
         }
 
-        val installResult = storage.installVerifiedModelAtomically(partialFile, manifest)
+        val installResult = withContext(Dispatchers.IO) {
+            storage.installVerifiedModelAtomically(partialFile, manifest)
+        }
         return installResult.fold(
             onSuccess = { activeFile ->
                 metadataStore.saveInstalledModel(manifest, clockMillis())

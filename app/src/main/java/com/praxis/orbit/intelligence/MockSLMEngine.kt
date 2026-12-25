@@ -72,6 +72,37 @@ class MockSLMEngine : SLMEngine {
         initialized = false
     }
 
+    override suspend fun converseInCall(
+        userName: String,
+        userInput: String,
+        lifeDossier: String,
+        conversationHistory: String,
+        moodToneHint: String
+    ): String {
+        val safeName = userName.trim().ifBlank { "Friend" }
+        val lower = userInput.trim().lowercase(Locale.ROOT)
+        val hasPostponement = lifeDossier.contains("Postponed Watchlist:", ignoreCase = true)
+        val hasLastTalk = lifeDossier.contains("Last Talk", ignoreCase = true)
+        return when {
+            Regex("""\b(?:tired|exhausted|drained|sleepy|thak|neend)\b""").containsMatchIn(lower) ->
+                "Sounds like today really took a lot out of you, $safeName. Don't push yourself too hard tonight — what's the one thing you'd feel relieved to leave for tomorrow?"
+            Regex("""\b(?:stressed|anxious|overwhelmed|worried|tense|pareshan|panic)\b""").containsMatchIn(lower) ->
+                "I hear you, $safeName — take a slow breath with me for a second. Let's pick just one tiny piece of what's weighing on you right now; which part feels heaviest?"
+            Regex("""\b(?:sad|down|lonely|upset|hurt|low|udaas)\b""").containsMatchIn(lower) ->
+                "I'm really glad you told me that, $safeName, and I'm right here listening. Do you want to just vent it out, or think through what might help?"
+            Regex("""\b(?:happy|great|awesome|excited|good|fantastic|mast|badiya)\b""").containsMatchIn(lower) ->
+                "I love hearing that energy, $safeName! What was the best part of your day so far?"
+            Regex("""\b(?:skipped|postponed|pushed|delayed|procrastinat|later|kal|tomorrow)\b""").containsMatchIn(lower) ->
+                "Alright, honest friend check-in, $safeName — is pushing it actually helping you recharge, or are we avoiding a tough ten minutes? What's the smallest step you could do right now?"
+            hasPostponement && Regex("""\b(?:nothing|bored|free|chill|fine|okay|ok)\b""").containsMatchIn(lower) ->
+                "Glad things feel steady, $safeName. Since you have a breather, want to knock out a tiny five-minute piece of what you postponed earlier?"
+            hasLastTalk && Regex("""\b(?:remember|last time|earlier|yesterday)\b""").containsMatchIn(lower) ->
+                "Yes, I remember our earlier conversation, $safeName — I've kept those threads right here in your private memory. How are things moving on that front now?"
+            else ->
+                "I hear you, $safeName. Tell me a bit more about how you're feeling about it, and whether you want me to remember anything from this for later."
+        }
+    }
+
     private fun splitClauses(text: String): List<String> {
         // Split cleanly on sequential conjunctions or punctuation without breaking inside times.
         val replaced = text
@@ -86,9 +117,9 @@ class MockSLMEngine : SLMEngine {
     }
 
     private fun parseClause(clause: String): ExtractedTask? {
-        val durationMinutes = extractDurationMinutes(clause)
-        val startTime = extractStartTime(clause)
-        val rawDateText = extractRelativeDate(clause)
+        val durationMinutes = extractDurationMinutes(clause) ?: ChronosTemporalParser.extractDurationMinutes(clause)
+        val startTime = extractStartTime(clause) ?: ChronosTemporalParser.extract24HourTime(clause)
+        val rawDateText = extractRelativeDate(clause) ?: ChronosTemporalParser.extractDateText(clause)
         val priority = extractPriority(clause)
         val isReminderOrAlarm = REMINDER_OR_ALARM_REGEX.containsMatchIn(clause)
 

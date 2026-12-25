@@ -1,14 +1,22 @@
-# Orbit — Known Issues & Environment Constraints
+# ORBIT Known Issues & Remaining Roadmap
 
-Track real blockers, bugs, and hardware/environment constraints transparently. Never omit issues to make a milestone look complete.
+> **Last Updated:** 2026-12-11 (`v2.0.0`, Post-Redesign Phases 0–4)
 
-## Active Constraints / Observations
-1. **Host Laptop Free RAM (~3.6 GB baseline of 15.77 GB):**
-   - **Impact:** Running Android Studio, emulators, or background Gradle daemons risks out-of-memory failures.
-   - **Mitigation:** Android Studio and Emulators are excluded; `gradle.properties` sets `org.gradle.daemon=false`, `org.gradle.jvmargs=-Xmx1536m -XX:MaxMetaspaceSize=512m`, and `org.gradle.workers.max=2`.
-2. **Xiaomi HyperOS Wireless `adb install` Guard (`INSTALL_FAILED_USER_RESTRICTED`):**
-   - **Impact:** Wireless ADB paired and connected cleanly (`192.168.0.136:45543`) to the Redmi Note 13 Pro+ 5G (`23090RA98I`), and hardware specs were inspected, but direct `adb install -r` failed with `INSTALL_FAILED_USER_RESTRICTED: Install canceled by user`. On HyperOS, "Install via USB" requires Mi Account sign-in + brief confirmation popup on-screen.
-   - **Workaround & Verification:** Pushed `app-debug.apk` wirelessly to `/sdcard/Download/Orbit-0.1.0-m1.apk` (`9,535,033 bytes`) for one-tap manual install via File Manager, or retry `adb install -r` once "Install via USB" is enabled. Interactive device launch test pending user tap.
-3. **Offline Speech Recognition Availability Varies by OEM:**
-   - **Impact:** `SpeechRecognizer.createOnDeviceSpeechRecognizer` requires Android 12+ (API 31+) and OEM-provided offline packs.
-   - **Planned Resolution:** Runtime check with graceful fallback to text input (implemented in M1).
+## Resolved Critical Issues (Phases 0–4)
+- **Fixed:** `ON CONFLICT REPLACE` + `ON DELETE CASCADE` silently wiping `person_interactions` and `conversation_messages`.
+- **Fixed:** Inverted `FLAG_SECURE` clearing screen-capture protection when unlocked.
+- **Fixed:** Release Logcat PII leaks in `OrbitViewModel.trace()`.
+- **Fixed:** SQLCipher `user_version` reset during plaintext-to-encrypted DB migration & missing FTS4 sync triggers on `MIGRATION_2_3` / `MIGRATION_5_6`.
+- **Fixed:** API 26–28 `NoSuchMethodError` in `UsageRoutineCollector`.
+- **Fixed:** Native `llama.cpp` `release()` SIGSEGV race & double-model benchmark OOM.
+- **Fixed:** `NetworkEgressFirewall` HTTP 302 redirect bypass & placebo `strictOfflineMode` toggle.
+- **Fixed:** Self-poisoning `AutoMemoryExtractor` loop, greedy `AgentToolRouter` hijacks, and Faithfulness Gate blocking general world Q&A.
+- **Fixed:** Real user failure captures (`Error 1–5`, `Log 1–2`) including ordinal dates, `"6 in the evening"`, missing inline chat Confirm/Edit buttons, future-dated alarms, 10× receipt comma truncation, and paid-bill accounting black hole.
+- **Fixed:** Unrecoverable Keystore-encrypted backups (replaced with user-passphrase `ORBIT_BACKUP_V2` full-vault export & restore) and stranded unencrypted camera JPEGs.
+- **Fixed:** Empty `proguard-rules.pro` for minified R8 release builds.
+
+## Remaining Backlog (Post-v2.0.0)
+1. **Google Play Store Permissions Review:** `AndroidManifest.xml` still declares `READ_SMS` and `READ_CALL_LOG` for sideloaded builds; replace with an opt-in `NotificationListenerService` before Google Play Store submission.
+2. **Compose Monolith Decomposition:** `HomeScreen.kt` still contains multiple tab composables in one file; continue splitting into feature-sliced UDF screens (`feature/ask`, `feature/lifegraph`, `feature/today`, `feature/vault`) backed by dedicated `@HiltViewModel`s.
+3. **True GBNF Grammar Support in JNI Wrapper:** `dev.ffmpegkit-maintained:llama-android:0.1.1` currently exposes `Llama.complete(model, prompt, systemPrompt, maxTokens)` without a GBNF grammar argument; upgrade or fork the JNI binding to pass native `llama_sampler_init_grammar` when available.
+4. **Instrumented 4 GB Device Soak Tests:** Run physical 4 GB Android device tests covering Room v1→v7 migration, process death during Camera capture, and long-session memory profiles.

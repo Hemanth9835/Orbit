@@ -1,75 +1,33 @@
-# Orbit — System Architecture
+# ORBIT v2.0.0 — System Architecture
 
-## 1. High-Level Architectural Boundaries
+> **Status:** Updated through Redesign Phases 0–4 (`versionName = 2.0.0`, Room DB `v7`, Hilt DI, SQLCipher AES-256).
 
-Orbit separates natural-language understanding (untrusted probabilistic SLM output) from deterministic date math, validation, and Android system integration:
+## 1. High-Level Architecture
 
-```text
-User Input (Text / SpeechRecognizer)
-          │
-          ▼
-     SLMEngine (MockSLMEngine in M1 -> OnDeviceSLMEngine in M4)
-          │   [Minimal flat JSON v1: title, raw_date_text, start_time, duration_minutes, priority, action_type]
-          ▼
-   OutputValidator + Kotlin java.time Resolver (Deterministic)
-          │   [Schema validation, date/timezone resolution, missing-field detection, conflict checks]
-          ▼
-   ActionOrchestrator (Security & Execution Boundary)
-          │
-          ├── Missing details? ──► Clarification Prompt to User
-          │
-          └── Valid proposal ────► Task Proposal Screen (Explicit User Approval)
-                                          │
-                                          ▼ (User taps Approve per task)
-                                   CalendarAdapter / AlarmAdapter (System Intents)
-```
+ORBIT is an offline-first Android personal assistant engineered for 4 GB budget smartphones (`minSdk = 26`, `targetSdk = 35`, `arm64-v8a`).
 
----
+1. **Dependency Injection & Process Lifecycle (`OrbitApplication`, `com.praxis.orbit.di`)**
+   - `@HiltAndroidApp` root (`OrbitApplication`) configures debug `StrictMode` (disk/network/leak detection), schedules background workers once per process, and monitors `ComponentCallbacks2.onTrimMemory()` / `onLowMemory()` to release both `OnDeviceSLMEngine` GGUF weights and ML Kit `OcrPerceptionService` clients.
+   - `DatabaseModule`, `AppModule`, and `DispatchersModule` provide singleton encrypted Room DAOs, repositories, `ModelManager`, `ActionOrchestrator`, and runtime engines.
 
-## 2. Option B — Model Packaging & Storage Strategy
+2. **Cognitive Core (`com.praxis.orbit.intelligence`)**
+   - **Unified Temporal & NLU Layer (`ChronosTemporalParser`):** Single source of truth for ordinals (`7th December`), natural time-of-day phrases (`6 in the evening`), dotted meridiems (`p.m.`/`a.m.`), ISO/slash dates, durations, and clean title extraction — shared across `FastIntentRouter`, `DeterministicTaskParser`, `DateTimeResolver`, and `MockSLMEngine`.
+   - **Stateful Follow-Ups (`DialogueFrameManager`):** Tracks active session frames and patches changed slots (`"make it 7:30 pm"`, `"actually tomorrow"`) directly without string-concatenation corruption.
+   - **Hardened On-Device SLM (`OnDeviceSLMEngine` + `TokenBudgeter`):** Dedicated single-thread native executor (`orbit-llama-native`), mutex-protected `release()` / `unloadIfLoaded()`, dynamic context-window token budgeting, single-pass JSON repair retry, and fast-path routing before loading weights.
+   - **Chief-of-Staff Orchestration (`OrbitChiefOfStaff` + `AgentToolRouter`):** Question-safe specialist routing, personal-vault-only Faithfulness Gate (never blocking general world Q&A), and single-pass Q&A optimization.
 
-Model weights are **never** bundled in the APK.
+3. **LifeGraph v2 & Unified Retrieval (`com.praxis.orbit.data.lifegraph`, `com.praxis.orbit.memory`)**
+   - **Encrypted SQLCipher Schema (DB v7):** Unified `lg_nodes`, `lg_nodes_fts` (with SQLite sync triggers), `lg_edges`, `lg_embeddings` (384-dim quantized INT8 vectors), and `lg_events` alongside migrated legacy tables (`tasks`, `conversation_sessions/messages`, `memory_entries`, `people`, `person_interactions`, `finance_transactions`, `legal_obligations`, `user_persona_traits`). All parent upserts use cascade-safe in-place `@Transaction` updates (never `ON CONFLICT REPLACE`).
+   - **Memory Write-Gate (`MemoryWriteGate`):** Rejects questions, commands, and substring traps before writing; dual-writes verified declarative facts with proper `SensitivityTier` and INT8 embeddings.
+   - **4-Channel `LifeGraphRetriever` + `LocalSemanticEmbedder`:** Off-main-thread fusion of stop-word-cleaned OR-relaxed FTS4, INT8 cosine similarity, 1-hop graph neighbor expansion, and cross-domain legacy bridges — strictly excluding `SECRET` nodes/memories unless explicitly requested.
 
-- **APK Contents:** Jetpack Compose UI, Kotlin domain/orchestration logic, Room/DataStore persistence, Model Manager (OkHttp + WorkManager + SHA-256 verifier), selected inference runtime library, prompts, and output validators.
-- **Private Model Storage Layout (`context.filesDir`):**
-  ```text
-  files/
-    models/
-      active/
-        <model-file>
-        model-metadata.json
-      temporary/
-        model.partial
-  ```
-- **User Consent Rules:**
-  - Never download a model automatically without explicit user approval and connection-type confirmation.
-  - Never load an unverified or corrupted model file (mandatory SHA-256 verification before atomic move from `temporary/` to `active/`).
-  - Never execute downloaded content as code.
-  - Provide user-triggered model deletion and version-checked updates.
+4. **Safe Action Engine & Executors (`com.praxis.orbit.orchestrator`, `com.praxis.orbit.execution`)**
+   - **4-Tier `PolicyEngine` & Enforced `WorkflowStateMachine`:** Validates arguments (`validateForProposal`) before UI display and requires explicit user approval (`evaluate`) before execution; failed executions transition cleanly to `FAILED`.
+   - **Inline Editable Confirmation Cards:** Rendered directly in the chat stream (`HomeScreen.kt`) with `Confirm ✓`, `Edit`, and `Cancel` controls.
+   - **Hardened Executors:** Future-dated `AlarmAdapter` routing to Doze-aware `AlarmManager` (`OrbitReminderAlarmReceiver`), writable UTC `CalendarAdapter`, strict half-open overlap checks in `ExternalCalendarConflictReader`, possessive-stripping `PhoneContactFinder`, and `MainActivity.onNewIntent()` widget/share handling.
 
----
-
-## 3. Approved Hybrid SLM + Deterministic Kotlin Split
-
-Sub-1B on-device models frequently struggle with calendar math (e.g., resolving *"next Wednesday"*, AM/PM ambiguity, or DST boundaries) and break JSON schemas when asked for 14 deeply nested fields.
-
-Orbit addresses this with a strict separation of duties:
-
-1. **SLM Responsibility (Language Extraction Only):**
-   - Outputs a **minimal flat canonical JSON schema (v1)** via grammar-constrained decoding (when supported by the selected runtime) and strict validation.
-   - Extracts: `schema_version`, `intent`, and `tasks[]` containing `title`, `raw_date_text`, `start_time` (`HH:mm` 24h or `null`), `duration_minutes` (`Int?`), `priority` (`low | medium | high | null`), and `action_type` (`calendar_event | alarm | task_only`).
-   - **Never** computes calendar dates, **never** invents missing values, and **never** controls `requires_approval`.
-2. **Deterministic Kotlin Responsibility (`java.time` + `OutputValidator` + `ActionOrchestrator`):**
-   - Resolves `raw_date_text` (`"today"`, `"tomorrow"`, `"Friday"`, explicit ISO dates) relative to device `ZonedDateTime.now()` and local `ZoneId`.
-   - Validates duration bounds, time formats, and unsupported action rejections.
-   - Detects missing required fields (e.g., missing start time for an alarm or calendar event) and generates deterministic clarification questions.
-   - Checks schedule overlaps against locally persisted Orbit tasks.
-   - Hardcodes `requires_approval = true` for all external Android actions.
-
----
-
-## 4. Per-Task Android System Intent Execution
-
-Because Orbit uses zero-permission Android system intents in the MVP (`CalendarContract.Events.CONTENT_URI` via `Intent.ACTION_INSERT` and `AlarmClock.ACTION_SET_ALARM`), launching multiple intents simultaneously causes Android to overwrite or obscure earlier screens.
-
-Therefore, on the **Task Proposal Screen**, Orbit approves/persists the planned tasks locally and presents **per-task action buttons** (*Add to Calendar* / *Set Alarm*) so the user can review and confirm each system intent one at a time cleanly.
+5. **Real Security, Egress Firewall & Recoverable Backups (`com.praxis.orbit.security`)**
+   - Unconditional `FLAG_SECURE` + `ProcessLifecycleOwner` background relock.
+   - Pre-DNS & pre-redirect `NetworkEgressInterceptor` wired to `UserPreferencesStore.strictOfflineMode` on both OkHttp application and network chains.
+   - `VaultDatabaseCipherHelper` preserving `PRAGMA encrypted.user_version`.
+   - `ORBIT_BACKUP_V2` (`EncryptedBackupManager` + `VaultBackupService`) using user-chosen passphrases, PBKDF2-HMAC-SHA256 (120k) + AES-256-GCM + SHA-256 integrity digest, full 100%-vault export & verified restore UI, and complete wipe with confirmation dialog.

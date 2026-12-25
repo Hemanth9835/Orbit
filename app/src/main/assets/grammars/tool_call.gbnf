@@ -1,0 +1,10 @@
+root ::= "{" ws "\"tool\"" ws ":" ws tool-name ws "," ws "\"arguments\"" ws ":" ws object ws "}" ws
+
+tool-name ::= "\"SCHEDULE_ACTION\"" | "\"SAVE_PERSON\"" | "\"SAVE_LEGAL\"" | "\"SEARCH_MEMORY\"" | "\"PHONE_ACTION\"" | "\"CHAT\""
+
+object ::= "{" ws (pair ("," ws pair)*)? "}" ws
+pair ::= string ws ":" ws value
+value ::= string | number | "true" | "false" | "null"
+string ::= "\"" ([^"\\] | "\\" (["\\/bfnrt] | "u" [0-9a-fA-F]{4}))* "\""
+number ::= "-"? ([0-9] | [1-9] [0-9]*) ("." [0-9]+)?
+ws ::= [ \t\n\r]*
