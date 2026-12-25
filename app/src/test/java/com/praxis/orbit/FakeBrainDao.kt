@@ -241,6 +241,30 @@ class FakeBrainDao : BrainDao {
 
     override suspend fun deleteAllCommitments() { commitments.clear() }
 
+    override suspend fun deleteCommitmentById(id: Long) {
+        commitments.removeIf { it.id == id }
+    }
+
+    override suspend fun updateCommitmentDetails(
+        id: Long,
+        title: String,
+        normTitle: String,
+        dateIso: String?,
+        startTime: String?,
+        now: Long
+    ) {
+        val idx = commitments.indexOfFirst { it.id == id }
+        if (idx >= 0) {
+            commitments[idx] = commitments[idx].copy(
+                title = title,
+                normalizedTitle = normTitle,
+                dueDateIso = dateIso,
+                startTime = startTime,
+                updatedAt = now
+            )
+        }
+    }
+
     override suspend fun insertDecision(decision: BrainDecision): Long {
         val id = nextLongId++
         decisions += decision.copy(id = id)

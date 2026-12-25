@@ -384,6 +384,22 @@ interface BrainDao {
     @Query("DELETE FROM commitments")
     suspend fun deleteAllCommitments()
 
+    @Query("DELETE FROM commitments WHERE id = :id")
+    suspend fun deleteCommitmentById(id: Long)
+
+    @Query(
+        "UPDATE commitments SET title = :title, normalizedTitle = :normTitle, " +
+            "dueDateIso = :dateIso, startTime = :startTime, updatedAt = :now WHERE id = :id"
+    )
+    suspend fun updateCommitmentDetails(
+        id: Long,
+        title: String,
+        normTitle: String,
+        dateIso: String?,
+        startTime: String?,
+        now: Long = System.currentTimeMillis()
+    )
+
     // ========================================================================
     // 6. DECISIONS (Consequential Trade-Offs & 7-Day Follow-Ups)
     // ========================================================================

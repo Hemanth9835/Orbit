@@ -467,33 +467,16 @@ class MainActivity : FragmentActivity() {
                             }
 
                             OrbitScreen.Home -> {
-                                LivingOrbHost(
-                                    appState = uiState,
-                                    onStartVoiceCapture = onVoiceClick,
-                                    onStopVoiceCapture = orbitViewModel::onStopVoiceCapture,
-                                    onClearVoiceInput = orbitViewModel::onClearInput,
-                                    onCallOrbit = { launchCallWithMicCheck(CallTriggerReason.MANUAL_USER_CALL, false) },
-                                    onOpenModelSetup = orbitViewModel::onOpenBrainPrivacy,
-                                    onSpeakReply = orbitViewModel::speakOrbReply,
-                                    onStopSpeech = orbitViewModel::stopOrbSpeech,
-                                    onNoteFastPath = orbitViewModel::noteFastPathExchange,
-                                    onConsumeToolPills = orbitViewModel::consumeLastToolPills,
-                                    onAskSlm = { input, history, memory, streamTts, onPartial ->
-                                        orbitViewModel.converseForLivingOrb(
-                                            userInput = input,
-                                            conversationHistory = history,
-                                            memoryContext = memory,
-                                            streamTts = streamTts,
-                                            onPartialUpdate = onPartial
-                                        )
-                                    },
-                                    incomingVaultResult = pendingVaultResult,
-                                    onVaultResultConsumed = { pendingVaultResult = null },
-                                    incomingSharedText = pendingVaultTextForShield,
-                                    onSharedTextConsumed = { pendingVaultTextForShield = null },
-                                    paRefreshTick = paRefreshTick,
-                                    incomingPaNotice = paImportNotice,
-                                    onPaNoticeConsumed = { paImportNotice = null },
+                                HomeScreen(
+                                    state = uiState,
+                                    onSelectTextMode = {},
+                                    onVoiceButtonClick = onVoiceClick,
+                                    onStopVoiceClick = orbitViewModel::onStopVoiceCapture,
+                                    onInputChanged = {},
+                                    onClearClick = orbitViewModel::onClearInput,
+                                    onSubmitClick = {},
+                                    onOpenModelInfo = orbitViewModel::onOpenBrainPrivacy,
+                                    onCallOrbitClick = { launchCallWithMicCheck(CallTriggerReason.MANUAL_USER_CALL, false) },
                                     modifier = Modifier.padding(innerPadding)
                                 )
                             }

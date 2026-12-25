@@ -81,8 +81,11 @@ class OrbitChiefOfStaff(
         conversationHistory: String = "",
         sessionId: String = "default-session"
     ): ChiefOfStaffResult {
-        val aliasResolvedRaw = PersonalizationAliasStore.resolveAliases(rawUserInput, brainDao)
-        val aliasResolvedAction = PersonalizationAliasStore.resolveAliases(resolvedInputForAction, brainDao)
+        val cleanedRaw = rawUserInput.replace(Regex("""^(?:hey|hi|hello|okay|ok)?\s*orbit[,\s]*""", RegexOption.IGNORE_CASE), "").ifBlank { rawUserInput }
+        val cleanedAction = resolvedInputForAction.replace(Regex("""^(?:hey|hi|hello|okay|ok)?\s*orbit[,\s]*""", RegexOption.IGNORE_CASE), "").ifBlank { resolvedInputForAction }
+
+        val aliasResolvedRaw = PersonalizationAliasStore.resolveAliases(cleanedRaw, brainDao)
+        val aliasResolvedAction = PersonalizationAliasStore.resolveAliases(cleanedAction, brainDao)
 
         // Stateful Dialogue Frame slot-patching for follow-ups ("make it 7 pm", "actually tomorrow")
         dialogueFrameManager?.tryPatchFollowUp(sessionId, aliasResolvedRaw)?.let { patchedResponse ->
@@ -101,17 +104,18 @@ class OrbitChiefOfStaff(
         }
 
         val combinedTasks = mutableListOf<ExtractedTask>()
-        val combinedReplies = mutableListOf<String>()
+        val actionReplies = mutableListOf<String>()
+        val convReplies = mutableListOf<String>()
         var totalMemories = 0
 
         for (clause in clauses) {
             when (val res = handleSingleClause(clause, clause, slmEngine, conversationHistory, sessionId)) {
                 is ChiefOfStaffResult.ActionProposals -> {
                     combinedTasks += res.response.tasks
-                    combinedReplies += res.spokenSummary
+                    actionReplies += res.spokenSummary
                 }
                 is ChiefOfStaffResult.ConversationReply -> {
-                    combinedReplies += res.reply
+                    convReplies += res.reply
                     totalMemories += res.matchedMemoriesCount
                 }
             }
@@ -132,11 +136,11 @@ class OrbitChiefOfStaff(
             ChiefOfStaffResult.ActionProposals(
                 response = combinedResponse,
                 proposals = proposals,
-                spokenSummary = combinedReplies.joinToString(" • ")
+                spokenSummary = actionReplies.joinToString(" • ")
             )
         } else {
             ChiefOfStaffResult.ConversationReply(
-                reply = combinedReplies.joinToString("\n"),
+                reply = convReplies.joinToString("\n"),
                 matchedMemoriesCount = totalMemories
             )
         }
@@ -399,6 +403,13 @@ class OrbitChiefOfStaff(
             }
 
             SpecialistRoute.SCHEDULE_ACTION -> {
+                logPrivacyAudit(
+                    detectedIntent = "SCHEDULE_ACTION",
+                    memoryRetrieved = false,
+                    retrievalComponent = "NONE",
+                    memoryContextChars = 0,
+                    actionOrchestratorReached = true
+                )
                 val response = slmEngine.extractTasks(resolvedInputForAction)
                 if (response.tasks.isNotEmpty()) {
                     dialogueFrameManager?.recordActionFrame(sessionId, response)
@@ -414,67 +425,89 @@ class OrbitChiefOfStaff(
 
             SpecialistRoute.GROUNDED_CONVERSATION -> {
                 val lower = rawUserInput.trim().lowercase()
+                val isGreeting = lower in setOf("hi", "hello", "hey", "good morning", "good afternoon", "good evening", "good night") ||
+                    Regex("""^(?:hi|hello|hey|good morning|good afternoon|good evening)\s+orbit\b""", RegexOption.IGNORE_CASE).containsMatchIn(lower)
+
                 val asksForSecret = Regex(
                     """\b(?:password|passcode|pin|passport|pan|aadhaar|aadhar|secret|netbanking|locker)\b"""
                 ).containsMatchIn(lower)
 
                 val isPersonalVaultQuery = asksForSecret ||
                     (
-                        (lower.endsWith("?") || Regex("""^(?:what|who|when|where|tell me|check|find|do i)\b""").containsMatchIn(lower)) &&
-                            Regex("""\b(?:my|mine|our|i|me|i've|i'm|rent|landlord|bill|bills|expense|spent|gift|birthday|vault|saved)\b""")
+                        (lower.endsWith("?") || Regex("""^(?:what|who|when|where|tell me|check|find|do i|remember)\b""").containsMatchIn(lower)) &&
+                            Regex("""\b(?:my|mine|our|i|me|i've|i'm|rent|landlord|bill|bills|expense|spent|gift|birthday|vault|saved|remember|about me)\b""")
                                 .containsMatchIn(lower)
                         )
 
-                val retrieval = LifeGraphRetriever(dao).retrieve(
-                    query = rawUserInput,
-                    limit = 4,
-                    includeSecrets = asksForSecret
-                )
-                val personaContext = dao?.let {
-                    UserPersonaSynthesizer.buildCompactPersonaContext(it)
-                }.orEmpty()
-                val lifeDossier = if (dao != null) {
-                    runCatching {
+                var matchedMemories = 0
+                val memoryContext = if (isPersonalVaultQuery && !isGreeting && dao != null) {
+                    val retrieval = LifeGraphRetriever(dao).retrieve(
+                        query = rawUserInput,
+                        limit = 4,
+                        includeSecrets = asksForSecret
+                    )
+                    matchedMemories = retrieval.items.size
+
+                    // Faithfulness Gate: fires ONLY for personal-vault queries with zero grounded hits
+                    if (!retrieval.isGrounded) {
+                        logPrivacyAudit(
+                            detectedIntent = "GROUNDED_CONVERSATION_PERSONAL",
+                            memoryRetrieved = true,
+                            retrievalComponent = "LIFE_GRAPH_DOSSIER",
+                            memoryContextChars = 0,
+                            actionOrchestratorReached = false
+                        )
+                        return ChiefOfStaffResult.ConversationReply(
+                            reply = "I don't have a saved record of that in your private vault yet.",
+                            matchedMemoriesCount = 0
+                        )
+                    }
+
+                    val personaContext = UserPersonaSynthesizer.buildCompactPersonaContext(dao)
+                    val lifeDossier = runCatching {
                         LifeDossierBuilder(dao).build(userName = userName, currentQuery = rawUserInput)
                     }.getOrNull()
-                } else {
-                    null
-                }
-                val lifeDossierText = lifeDossier?.formattedBlock.orEmpty()
-                val memoryContext = buildString {
-                    if (lifeDossierText.isNotBlank()) append("$lifeDossierText\n")
-                    if (personaContext.isNotBlank()) append("User Rhythms:\n$personaContext\n")
-                    val formattedItems = retrieval.formatForPrompt()
-                    if (formattedItems.isNotBlank()) {
-                        append(formattedItems)
-                    }
-                }.trim()
+                    val lifeDossierText = lifeDossier?.formattedBlock.orEmpty()
 
-                // Faithfulness Gate: fires ONLY for personal-vault queries with zero grounded hits
-                if (isPersonalVaultQuery && !retrieval.isGrounded) {
-                    return ChiefOfStaffResult.ConversationReply(
-                        reply = "I don't have a saved record of that in your private vault yet.",
-                        matchedMemoriesCount = 0
-                    )
+                    buildString {
+                        if (lifeDossierText.isNotBlank()) append("$lifeDossierText\n")
+                        if (personaContext.isNotBlank()) append("User Rhythms:\n$personaContext\n")
+                        val formattedItems = retrieval.formatForPrompt()
+                        if (formattedItems.isNotBlank()) {
+                            append(formattedItems)
+                        }
+                    }.trim()
+                } else {
+                    ""
                 }
+
+                logPrivacyAudit(
+                    detectedIntent = if (isPersonalVaultQuery) "GROUNDED_CONVERSATION_PERSONAL" else "GROUNDED_CONVERSATION_GENERAL",
+                    memoryRetrieved = isPersonalVaultQuery && !isGreeting,
+                    retrievalComponent = if (isPersonalVaultQuery && !isGreeting) "LIFE_GRAPH_DOSSIER" else "NONE",
+                    memoryContextChars = memoryContext.length,
+                    actionOrchestratorReached = false
+                )
 
                 // Decision & Consequence Simulator for personal dilemmas ("should I...", "torn between...")
-                if (DecisionSimulatorEngine.isDecisionDilemma(rawUserInput)) {
+                if (isPersonalVaultQuery && DecisionSimulatorEngine.isDecisionDilemma(rawUserInput)) {
+                    val activeGoals = dao?.let {
+                        runCatching { LifeDossierBuilder(it).build(userName = userName, currentQuery = rawUserInput).activeGoals }.getOrNull()
+                    }.orEmpty()
                     val sim = DecisionSimulatorEngine.simulateAndRecord(
                         userInput = rawUserInput,
-                        activeGoals = lifeDossier?.activeGoals.orEmpty(),
+                        activeGoals = activeGoals,
                         brainDao = dao,
                         sessionId = sessionId
                     )
                     return ChiefOfStaffResult.ConversationReply(
                         reply = sim.spokenResponse,
-                        matchedMemoriesCount = retrieval.items.size
+                        matchedMemoriesCount = matchedMemories
                     )
                 }
 
-                val isGreeting = lower in setOf("hi", "hello", "hey", "good morning", "good evening")
                 val isPureQuestion = rawUserInput.trim().endsWith("?")
-                if (!isGreeting && !isPersonalVaultQuery && !isPureQuestion && !retrieval.isGrounded) {
+                if (!isGreeting && !isPersonalVaultQuery && !isPureQuestion && memoryContext.isBlank()) {
                     val nowText = ZonedDateTime.now()
                         .format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.ROOT))
                     val toolCall = slmEngine.proposeToolCall(rawUserInput, nowText)
@@ -487,7 +520,7 @@ class OrbitChiefOfStaff(
                 val reply = slmEngine.converse(rawUserInput, memoryContext, conversationHistory)
                 ChiefOfStaffResult.ConversationReply(
                     reply = reply,
-                    matchedMemoriesCount = retrieval.items.size
+                    matchedMemoriesCount = matchedMemories
                 )
             }
         }
@@ -590,6 +623,23 @@ class OrbitChiefOfStaff(
             lower.contains("nda") -> "nda"
             lower.contains("contract") || lower.contains("agreement") -> "contract"
             else -> "document"
+        }
+    }
+
+    private fun logPrivacyAudit(
+        detectedIntent: String,
+        memoryRetrieved: Boolean,
+        retrievalComponent: String,
+        memoryContextChars: Int,
+        actionOrchestratorReached: Boolean
+    ) {
+        if (com.praxis.orbit.BuildConfig.DEBUG) {
+            runCatching {
+                android.util.Log.d(
+                    "OrbitPrivacyAudit",
+                    "PrivacyAudit | intent=$detectedIntent | memoryRetrieved=$memoryRetrieved | component=$retrievalComponent | contextChars=$memoryContextChars | actionReached=$actionOrchestratorReached"
+                )
+            }
         }
     }
 

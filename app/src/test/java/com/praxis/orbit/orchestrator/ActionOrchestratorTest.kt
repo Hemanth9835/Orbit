@@ -37,6 +37,20 @@ class ActionOrchestratorTest {
             if (idx >= 0) items[idx] = items[idx].copy(status = status)
         }
 
+        override fun observeAllTasks(): kotlinx.coroutines.flow.Flow<List<TaskEntity>> =
+            kotlinx.coroutines.flow.flowOf(items.toList())
+
+        override suspend fun deleteTask(taskId: Long) {
+            items.removeIf { it.id == taskId }
+        }
+
+        override suspend fun updateTaskDetails(taskId: Long, title: String, dateIso: String?, startTime: String?) {
+            val idx = items.indexOfFirst { it.id == taskId }
+            if (idx >= 0) {
+                items[idx] = items[idx].copy(title = title, dateIso = dateIso, startTime = startTime)
+            }
+        }
+
         override suspend fun deleteAllTasks() = items.clear()
     }
 

@@ -69,7 +69,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
+import com.praxis.orbit.data.RoomTaskRepository
 import com.praxis.orbit.data.TaskDatabase
+import com.praxis.orbit.data.TaskEntity
 import com.praxis.orbit.data.brain.BrainEntityType
 import com.praxis.orbit.data.brain.BrainSensitivity
 import com.praxis.orbit.data.brain.BrainSession
@@ -150,6 +152,37 @@ fun HomeScreen(
     val scope = rememberCoroutineScope()
     val db = remember { TaskDatabase.getInstance(context) }
     val brainDao = remember { db.brainDao() }
+    val taskRepo = remember { RoomTaskRepository(brainDao) }
+    val onMarkCompleted: (Long, Boolean) -> Unit = { id, completed ->
+        scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            taskRepo.updateTaskStatus(id, if (completed) "COMPLETED" else "PENDING")
+        }
+    }
+    val onDeleteTask: (Long) -> Unit = { id ->
+        scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            taskRepo.deleteTask(id)
+        }
+    }
+    val onUpdateTask: (Long, String, String?, String?) -> Unit = { id, title, date, time ->
+        scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            taskRepo.updateTaskDetails(id, title, date, time)
+        }
+    }
+    val onAddTask: (String, String?, String?) -> Unit = { title, date, time ->
+        scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            taskRepo.saveTask(
+                TaskEntity(
+                    title = title,
+                    dateIso = date,
+                    startTime = time,
+                    durationMinutes = null,
+                    actionType = "TASK_ONLY",
+                    status = "PENDING",
+                    createdAtEpochMs = System.currentTimeMillis()
+                )
+            )
+        }
+    }
     val brainRepo = remember { BrainRepository(brainDao) }
     val legalAgent = remember { com.praxis.orbit.agents.LegalAgent(brainDao) }
     val docManager = remember { DocumentPerceptionManager() }
@@ -428,10 +461,11 @@ fun HomeScreen(
     }
 
     val navItems = listOf(
-        "✨" to "Ask",
-        "🧠" to "Brain",
-        "📅" to "Today",
-        "🔒" to "You"
+        "✨" to "Assistant",
+        "🧠" to "Memory",
+        "📅" to "Overview",
+        "✅" to "Tasks",
+        "🔒" to "Profile"
     )
 
     Scaffold(
@@ -458,18 +492,6 @@ fun HomeScreen(
                             fontWeight = FontWeight.ExtraBold,
                             letterSpacing = (-0.5).sp
                         )
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = if (prefs.strictOfflineMode) OrbitMintDim else OrbitAmberDim
-                        ) {
-                            Text(
-                                text = if (prefs.strictOfflineMode) "🔒 Offline" else "⚡ Hybrid",
-                                color = if (prefs.strictOfflineMode) OrbitMint else OrbitAmber,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                            )
-                        }
                     }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -563,17 +585,11 @@ fun HomeScreen(
                     preview = preview,
                     attachmentStatus = attachmentStatus,
                     onDismissAttachmentStatus = { attachmentStatus = null },
-                    onCameraClick = launchCameraScan,
-                    onAttachClick = { showAttachDialog = true },
-                    onSelectTextMode = onSelectTextMode,
                     onVoiceButtonClick = onVoiceButtonClick,
                     onStopVoiceClick = onStopVoiceClick,
-                    onInputChanged = onInputChanged,
-                    onClearClick = onClearClick,
-                    onSubmitClick = onSubmitClick,
-                    onApproveProposal = onApproveProposal,
-                    onRejectProposal = onRejectProposal,
-                    onEditProposal = onEditProposal
+                    onMarkCompleted = onMarkCompleted,
+                    onDeleteTask = onDeleteTask,
+                    onUpdateTask = onUpdateTask
                 )
 
                 1 -> Column(
@@ -598,6 +614,14 @@ fun HomeScreen(
                 ) {
                     TodayTabSection()
                 }
+
+                3 -> TaskCardsScreen(
+                    tasks = state.tasks,
+                    onMarkCompleted = onMarkCompleted,
+                    onDeleteTask = onDeleteTask,
+                    onUpdateTask = onUpdateTask,
+                    onAddTask = onAddTask
+                )
 
                 else -> Column(
                     modifier = Modifier
@@ -700,399 +724,179 @@ private fun AskTabSection(
     preview: String,
     attachmentStatus: String?,
     onDismissAttachmentStatus: () -> Unit,
-    onCameraClick: () -> Unit,
-    onAttachClick: () -> Unit,
-    onSelectTextMode: () -> Unit,
     onVoiceButtonClick: () -> Unit,
     onStopVoiceClick: () -> Unit,
-    onInputChanged: (String) -> Unit,
-    onClearClick: () -> Unit,
-    onSubmitClick: () -> Unit,
-    onApproveProposal: (Int) -> Unit,
-    onRejectProposal: (Int) -> Unit,
-    onEditProposal: (Int, String, String?, String?) -> Unit
+    onMarkCompleted: (Long, Boolean) -> Unit,
+    onDeleteTask: (Long) -> Unit,
+    onUpdateTask: (Long, String, String?, String?) -> Unit
 ) {
-    val context = LocalContext.current
-    val db = remember { TaskDatabase.getInstance(context) }
-    val brainDao = remember { db.brainDao() }
-    val messages by remember {
-        brainDao.observeTurnsForSession("default-session")
-    }.collectAsState(initial = emptyList())
-    val postponements by remember { brainDao.observeActivePostponements() }.collectAsState(initial = emptyList())
-    val openDecisions by remember { brainDao.observeDecisions() }.collectAsState(initial = emptyList())
-
-    val chatScroll = rememberScrollState()
-    LaunchedEffect(messages.size) {
-        chatScroll.animateScrollTo(chatScroll.maxValue)
+    val today = java.time.LocalDate.now()
+    val hour = java.time.LocalTime.now().hour
+    val greeting = when {
+        hour in 5..11 -> "Good morning"
+        hour in 12..16 -> "Good afternoon"
+        hour in 17..21 -> "Good evening"
+        else -> "Good evening"
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        // Horizontal Proactive Nudge Strip (Brain v9: Postponements & Decisions)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            postponements.take(2).forEach { p ->
-                NudgeStripCard(
-                    title = "⏳ ${p.title} (${p.postponeCount}x)",
-                    subtitle = "Tap to discuss or shrink",
-                    onClick = { onInputChanged("Help me finish a small step of ${p.title}") }
-                )
-            }
-            openDecisions.filter { it.status == "OPEN" }.take(1).forEach { d ->
-                NudgeStripCard(
-                    title = "🧭 ${d.topic.take(22)}",
-                    subtitle = "Follow-up ${d.followUpDateIso ?: "soon"}",
-                    onClick = { onInputChanged("Let's revisit my decision about ${d.topic}") }
-                )
-            }
-            NudgeStripCard(
-                title = "🏢 Office Mode",
-                subtitle = "Check clashes & open Maps",
-                onClick = { onInputChanged("Navigate to Office") }
-            )
-            NudgeStripCard(
-                title = "⏰ Alarm 6 PM",
-                subtitle = "Silent Clock handoff (SKIP_UI)",
-                onClick = { onInputChanged("Set an alarm for 6 PM today") }
-            )
-            NudgeStripCard(
-                title = "🖼️ Find Phone Photos",
-                subtitle = "Zero-copy MediaStore lookup",
-                onClick = { onInputChanged("Find photos on my phone") }
-            )
-            NudgeStripCard(
-                title = "🔑 Vault Recall",
-                subtitle = "Search saved secrets & notes",
-                onClick = { onInputChanged("What did I save in memory?") }
-            )
-        }
+    var taskEditing by remember { mutableStateOf<TaskEntity?>(null) }
 
-        // Conversation Stream
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(24.dp)
+    ) {
+        // Greeting Header
         Column(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .verticalScroll(chatScroll)
-                .padding(horizontal = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            // Permanent welcome greeting bubble matching mockup when conversation starts
-            if (messages.isEmpty()) {
-                AssistantChatBubble(
-                    metaLeft = "ORBIT • LOCAL PA",
-                    metaRight = "Cat A",
-                    text = "Hey! Dump any thought, snap a bill with 📷, attach a PDF with 📎, or ask me to find photos & contacts on your phone. Everything stays encrypted here."
-                )
-            } else {
-                messages.takeLast(25).forEach { msg ->
-                    if (msg.role == "user") {
-                        UserChatBubble(text = msg.content)
-                    } else {
-                        AssistantChatBubble(
-                            metaLeft = "ORBIT • LOCAL PA",
-                            metaRight = msg.intent ?: "Cat A",
-                            text = msg.content
-                        )
-                    }
-                }
-            }
-
-            // Inline Editable Action Confirmation Cards directly inside Chat (fixes dead-end "Please confirm.")
-            var editingProposalIdx by remember { mutableStateOf<Int?>(null) }
-            val actionableProposals = state.proposedActions.filter {
-                it.status == com.praxis.orbit.orchestrator.ProposalStatus.PENDING ||
-                    it.status == com.praxis.orbit.orchestrator.ProposalStatus.FAILED
-            }
-            actionableProposals.forEach { proposal ->
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    color = OrbitSurface,
-                    border = BorderStroke(1.dp, OrbitIndigo.copy(alpha = 0.6f))
-                ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = proposal.task.title,
-                                color = OrbitText,
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = proposal.task.actionType.name,
-                                color = OrbitMint,
-                                fontSize = 10.5.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                        Text(
-                            text = "Date: ${proposal.resolvedDate ?: "Not set"} • Time: ${proposal.resolvedStartTime ?: "Not set"}",
-                            color = OrbitMuted,
-                            fontSize = 12.sp
-                        )
-                        proposal.policyNote?.let { note ->
-                            Text(text = "⚠ $note", color = OrbitCoral, fontSize = 11.5.sp)
-                        }
-                        if (proposal.conflicts.isNotEmpty()) {
-                            Text(
-                                text = "⚠ ${proposal.conflicts.first()}",
-                                color = OrbitAmber,
-                                fontSize = 11.5.sp
-                            )
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Button(
-                                onClick = { onApproveProposal(proposal.index) },
-                                enabled = proposal.policyNote == null || proposal.status == com.praxis.orbit.orchestrator.ProposalStatus.FAILED,
-                                modifier = Modifier.weight(1f),
-                                colors = ButtonDefaults.buttonColors(containerColor = OrbitMint, contentColor = Color.Black),
-                                contentPadding = PaddingValues(vertical = 6.dp)
-                            ) {
-                                Text("Confirm ✓", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                            }
-                            OutlinedButton(
-                                onClick = { editingProposalIdx = proposal.index },
-                                border = BorderStroke(1.dp, OrbitBorder),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
-                            ) {
-                                Text("Edit", color = OrbitText, fontSize = 12.sp)
-                            }
-                            OutlinedButton(
-                                onClick = { onRejectProposal(proposal.index) },
-                                border = BorderStroke(1.dp, OrbitCoral.copy(alpha = 0.5f)),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
-                            ) {
-                                Text("Cancel", color = OrbitCoral, fontSize = 12.sp)
-                            }
-                        }
-                    }
-                }
-            }
-
-            editingProposalIdx?.let { idx ->
-                val target = state.proposedActions.getOrNull(idx)
-                if (target != null) {
-                    var titleEdit by remember(idx) { mutableStateOf(target.task.title) }
-                    var dateEdit by remember(idx) { mutableStateOf(target.resolvedDate?.toString() ?: target.task.rawDateText.orEmpty()) }
-                    var timeEdit by remember(idx) { mutableStateOf(target.resolvedStartTime?.toString() ?: target.task.startTime.orEmpty()) }
-                    AlertDialog(
-                        onDismissRequest = { editingProposalIdx = null },
-                        containerColor = OrbitSurface,
-                        titleContentColor = OrbitText,
-                        textContentColor = OrbitMuted,
-                        title = { Text("Edit Action Details", fontWeight = FontWeight.Bold) },
-                        text = {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedTextField(
-                                    value = titleEdit,
-                                    onValueChange = { titleEdit = it },
-                                    label = { Text("Title") },
-                                    singleLine = true
-                                )
-                                OutlinedTextField(
-                                    value = dateEdit,
-                                    onValueChange = { dateEdit = it },
-                                    label = { Text("Date (e.g. tomorrow or 2026-12-12)") },
-                                    singleLine = true
-                                )
-                                OutlinedTextField(
-                                    value = timeEdit,
-                                    onValueChange = { timeEdit = it },
-                                    label = { Text("Time (e.g. 18:00 or 6:00 pm)") },
-                                    singleLine = true
-                                )
-                            }
-                        },
-                        confirmButton = {
-                            TextButton(onClick = {
-                                onEditProposal(idx, titleEdit, dateEdit, timeEdit)
-                                editingProposalIdx = null
-                            }) {
-                                Text("Save", color = OrbitMint)
-                            }
-                        },
-                        dismissButton = {
-                            TextButton(onClick = { editingProposalIdx = null }) {
-                                Text("Cancel", color = OrbitMuted)
-                            }
-                        }
-                    )
-                }
-            }
-
-            state.actionStatusMessage?.let { status ->
-                Text(status, color = OrbitMint, fontSize = 12.sp)
-            }
-            Spacer(modifier = Modifier.height(6.dp))
-        }
-
-        // Live Voice / Error / OCR Feedback Pill
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
+            Text(
+                text = "$greeting, ${state.userName}",
+                color = OrbitText,
+                fontSize = 26.sp,
+                fontWeight = FontWeight.ExtraBold,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+            )
+            Text(
+                text = "How can I help you today?",
+                color = OrbitMuted,
+                fontSize = 15.sp,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+            )
+        }
+
+        // Prominent Circular Microphone Button Hero
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(88.dp)
+                    .clip(CircleShape)
+                    .background(if (isListening) OrbitCoral else OrbitMint)
+                    .clickable(onClick = if (isListening) onStopVoiceClick else onVoiceButtonClick),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = if (isListening) "■" else "🎙️",
+                    fontSize = 36.sp,
+                    color = if (isListening) Color.White else OrbitMintDark
+                )
+            }
+
+            Text(
+                text = when {
+                    isListening -> "Listening... speak now"
+                    state.isUnderstanding -> "Understanding..."
+                    preview.isNotBlank() -> "\"$preview\""
+                    else -> "Tap to speak your command"
+                },
+                color = if (isListening) OrbitMint else OrbitMuted,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+            )
+
             attachmentStatus?.let { msg ->
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = OrbitMintDim,
-                    border = BorderStroke(1.dp, OrbitMint.copy(alpha = 0.5f)),
-                    modifier = Modifier.fillMaxWidth()
+                    border = BorderStroke(1.dp, OrbitMint.copy(alpha = 0.5f))
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(msg, color = OrbitMint, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                        Text(
-                            "✕",
-                            color = OrbitMint,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier
-                                .clickable(onClick = onDismissAttachmentStatus)
-                                .padding(start = 8.dp)
-                        )
-                    }
+                    Text(msg, color = OrbitMint, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
                 }
             }
             state.voiceStatusMessage?.let {
-                Text(it, color = OrbitMint, fontSize = 11.5.sp)
+                Text(it, color = OrbitMint, fontSize = 12.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
             }
             state.errorMessage?.let {
-                Text(it, color = OrbitCoral, fontSize = 11.5.sp)
+                Text(it, color = OrbitCoral, fontSize = 12.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
             }
         }
 
-        // Sticky Multimodal Omnibox
+        // Task Flashcards Section directly below the microphone on the home screen
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(OrbitBg)
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(1.dp)
-                    .background(OrbitBorder)
-            )
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 9.dp),
-                shape = RoundedCornerShape(24.dp),
-                color = OrbitSurface,
-                border = BorderStroke(1.dp, OrbitBorder)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                Text(
+                    text = "Reminders & Tasks",
+                    color = OrbitText,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "${state.tasks.size} total",
+                    color = OrbitMuted,
+                    fontSize = 12.sp
+                )
+            }
+
+            if (state.tasks.isEmpty()) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    color = OrbitSurface,
+                    border = BorderStroke(1.dp, OrbitBorder)
                 ) {
-                    OmniboxCircleButton(
-                        emoji = "📷",
-                        background = OrbitSurfaceAlt,
-                        onClick = onCameraClick
-                    )
-                    OmniboxCircleButton(
-                        emoji = "📎",
-                        background = OrbitSurfaceAlt,
-                        onClick = onAttachClick
-                    )
-                    Box(
+                    Column(
                         modifier = Modifier
-                            .weight(1f)
-                            .padding(horizontal = 4.dp, vertical = 6.dp),
-                        contentAlignment = Alignment.CenterStart
+                            .fillMaxWidth()
+                            .padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        if (state.inputText.isEmpty()) {
-                            Text(
-                                text = "Dump anything, ask, or command...",
-                                color = OrbitMuted,
-                                fontSize = 13.5.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        BasicTextField(
-                            value = state.inputText,
-                            onValueChange = {
-                                onSelectTextMode()
-                                onInputChanged(it)
-                            },
-                            textStyle = TextStyle(
-                                color = OrbitText,
-                                fontSize = 13.5.sp
-                            ),
-                            cursorBrush = SolidColor(OrbitMint),
-                            maxLines = 3,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                    if (state.inputText.isNotEmpty()) {
+                        Text(text = "🌱", fontSize = 28.sp)
                         Text(
-                            text = "✕",
+                            text = "No tasks or reminders yet",
+                            color = OrbitText,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Tap the microphone above and say\n\"Work on Orbit project tomorrow at 11 AM\"",
                             color = OrbitMuted,
-                            fontSize = 13.sp,
-                            modifier = Modifier
-                                .clickable(onClick = onClearClick)
-                                .padding(horizontal = 4.dp)
+                            fontSize = 12.sp,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
                         )
                     }
-                    OmniboxCircleButton(
-                        emoji = if (isListening) "■" else "🎙️",
-                        background = if (isListening) OrbitCoral else OrbitSurfaceAlt,
-                        onClick = if (isListening) onStopVoiceClick else onVoiceButtonClick
+                }
+            } else {
+                state.tasks.forEach { task ->
+                    TaskFlashcard(
+                        task = task,
+                        today = today,
+                        onToggleComplete = { completed -> onMarkCompleted(task.id, completed) },
+                        onEdit = { taskEditing = task },
+                        onDelete = { onDeleteTask(task.id) }
                     )
-                    val canSend = preview.isNotBlank() && !state.isUnderstanding
-                    Surface(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .clickable(enabled = canSend, onClick = onSubmitClick),
-                        shape = RoundedCornerShape(50),
-                        color = if (canSend) OrbitMint else OrbitSurfaceAlt
-                    ) {
-                        Box(
-                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (state.isUnderstanding) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    strokeWidth = 2.dp,
-                                    color = OrbitMint
-                                )
-                            } else {
-                                Text(
-                                    text = "↑",
-                                    color = if (canSend) OrbitMintDark else OrbitMuted,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.ExtraBold
-                                )
-                            }
-                        }
-                    }
                 }
             }
         }
+    }
+
+    taskEditing?.let { task ->
+        TaskEditDialog(
+            title = "Edit Task",
+            initialTitle = task.title,
+            initialDate = task.dateIso ?: today.toString(),
+            initialTime = task.startTime ?: "09:00",
+            onDismiss = { taskEditing = null },
+            onSave = { title, date, time ->
+                onUpdateTask(task.id, title, date.takeIf { it.isNotBlank() }, time.takeIf { it.isNotBlank() })
+                taskEditing = null
+            }
+        )
     }
 }
 

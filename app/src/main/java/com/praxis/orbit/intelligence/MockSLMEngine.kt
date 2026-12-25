@@ -201,6 +201,8 @@ class MockSLMEngine : SLMEngine {
             .replace(Regex("""\b(?:for|at|on|my|a|an)\s*$""", RegexOption.IGNORE_CASE), "")
             .replace(Regex("""\s+"""), " ")
             .trim()
+            .replace(Regex("""^(?:so\s+as\s+to|so\s+to|so\s+that|so|to)\s+""", RegexOption.IGNORE_CASE), "")
+            .trim()
 
         if (title.isBlank()) {
             title = clause.trim()
