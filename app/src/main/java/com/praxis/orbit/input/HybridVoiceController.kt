@@ -33,7 +33,13 @@ class HybridVoiceController(
     @Volatile
     private var streamingCooldownUntilMs: Long = voicePrefs.getLong("streaming_cooldown_until_ms", 0L)
 
+    val guardedCall get() = context.packageName == "com.praxis.orbit.stt" && inCallMode
+    val hasVoiceReference get() = whisperController.hasReference
     var inCallMode: Boolean = false
+        set(value) {
+            if (guardedCall && !value) whisperController.endGuardedCall()
+            field = value
+        }
 
     var onRmsChangedListener: ((Float) -> Unit)? = null
         set(value) {
@@ -57,7 +63,7 @@ class HybridVoiceController(
             liveEngine.onBargeInListener = value
         }
 
-    fun isLiveStreamingReady(): Boolean = liveEngine.isStreamingReady()
+    fun isLiveStreamingReady(): Boolean = !guardedCall && liveEngine.isStreamingReady()
 
     fun warmUpLiveVoice() {
         liveEngine.warmUpAsync()
@@ -76,12 +82,19 @@ class HybridVoiceController(
     }
 
     fun closeLiveSession() {
+        if (guardedCall) whisperController.pauseGuardedCall()
         usingLiveEngine.set(false)
         liveEngine.stopSession()
     }
 
     override fun startListening(onEvent: (VoiceEvent) -> Unit) {
         stoppedByCaller.set(false)
+        if (guardedCall) {
+            usingLiveEngine.set(false)
+            usingWhisperForTurn.set(true)
+            whisperController.startGuardedCall(onEvent)
+            return
+        }
         val strictOffline = strictOfflineProvider()
         val networkType = networkMonitor.currentNetworkType()
 

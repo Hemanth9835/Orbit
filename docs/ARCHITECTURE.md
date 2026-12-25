@@ -1,3 +1,4 @@
+
 # Orbit — System Architecture (M0–M5 Baseline & M6–M15 Target)
 
 ## Current M0–M5 Architecture

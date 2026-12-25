@@ -48,12 +48,21 @@ class SherpaStreamingVoiceController(
 
     companion object {
         internal fun cleanWhisperArtifacts(raw: String): String {
-            return raw
+            return WhisperNoiseLabels.strip(raw)
                 .replace(Regex("""\[(?:BLANK_AUDIO|SILENCE|MUSIC|NOISE|INAUDIBLE|BL\b)[^\]]*\]?""", RegexOption.IGNORE_CASE), "")
-                .replace(Regex("""\((?:silence|music|noise|coughing|laughter|applause|breathing|sigh|sighs|snort|snortings?|inhale|exhale|inaudible|background\s+noise)\)""", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("""\((?:silence|music|noise|static|clicking|buzzing|coughing|laughter|applause|breathing|sigh|sighs|snort|snortings?|inhale|exhale|inaudible|background\s+noise)\)""", RegexOption.IGNORE_CASE), "")
                 .replace(Regex("""\s+"""), " ")
                 .trim()
         }
+    }
+
+    private val speaker = CallSpeaker(context.applicationContext)
+    val hasReference get() = speaker.ready
+    fun startGuardedCall(onEvent: (VoiceEvent) -> Unit) = capture(onEvent, null, true)
+    fun pauseGuardedCall() = cancelActiveRecording()
+    fun endGuardedCall() {
+        cancelActiveRecording()
+        speaker.clear()
     }
 
     private val fallback = SpeechInputManager(context)
@@ -101,7 +110,7 @@ class SherpaStreamingVoiceController(
             val sileroCfg = SileroVadModelConfig(
                 model = SherpaAsrDownloader.sileroVadFile(dir).absolutePath,
                 threshold = 0.45f,
-                minSilenceDuration = 0.65f,
+                minSilenceDuration = 0.32f,
                 minSpeechDuration = 0.18f,
                 windowSize = 512,
                 maxSpeechDuration = 26.0f
@@ -118,6 +127,9 @@ class SherpaStreamingVoiceController(
             com.praxis.orbit.telemetry.OrbitEvalLogger.logWarn(context, "SILERO_VAD_INIT_SKIPPED | ${err.message}")
         }.getOrNull()
     }
+
+    private val nativeLock = Any()
+    private var whisperMode = false
 
     private fun ensureRecognizer(): OfflineRecognizer? {
         recognizer?.let { return it }
@@ -174,6 +186,7 @@ class SherpaStreamingVoiceController(
                 )
             }
             OfflineRecognizer(assetManager = null, config = config).also {
+                whisperMode = !hasTransducer
                 recognizer = it
                 com.praxis.orbit.telemetry.OrbitEvalLogger.log(
                     context,
@@ -186,7 +199,10 @@ class SherpaStreamingVoiceController(
         }
     }
 
-    override fun startListening(onEvent: (VoiceEvent) -> Unit) {
+    override fun startListening(onEvent: (VoiceEvent) -> Unit) = capture(onEvent, null)
+
+    private fun capture(onEvent: (VoiceEvent) -> Unit, retrySource: Int?, guarded: Boolean = false) {
+        val requestedAt = android.os.SystemClock.elapsedRealtime()
         val hasMic = ContextCompat.checkSelfPermission(
             context,
             Manifest.permission.RECORD_AUDIO
@@ -208,13 +224,22 @@ class SherpaStreamingVoiceController(
             if (!isActive || sessionSeq.get() != mySessionId) return@launch
 
             if (!isSherpaReady()) {
-                mainHandler.post { fallback.startListening(onEvent) }
+                mainHandler.post {
+                    if (guarded) onEvent(VoiceEvent.OfflineUnavailable("Offline voice check unavailable"))
+                    else fallback.startListening(onEvent)
+                }
                 return@launch
             }
 
-            val rec = ensureRecognizer()
+            val rec = synchronized(nativeLock) {
+                if (sessionSeq.get() != mySessionId) return@launch
+                ensureRecognizer()
+            }
             if (rec == null) {
-                mainHandler.post { fallback.startListening(onEvent) }
+                mainHandler.post {
+                    if (guarded) onEvent(VoiceEvent.OfflineUnavailable("Offline voice check unavailable"))
+                    else fallback.startListening(onEvent)
+                }
                 return@launch
             }
 
@@ -229,7 +254,7 @@ class SherpaStreamingVoiceController(
             ).coerceAtLeast(3200)
 
             val inCallMode = audioManager.mode == AudioManager.MODE_IN_COMMUNICATION
-            val primarySource = if (inCallMode) {
+            val primarySource = retrySource ?: if (inCallMode) {
                 MediaRecorder.AudioSource.VOICE_COMMUNICATION
             } else {
                 // VOICE_RECOGNITION bypasses MediaTek/MIUI low-gain camcorder/NS attenuation on Living Orb
@@ -263,39 +288,58 @@ class SherpaStreamingVoiceController(
             }
             if (audioRecord == null) {
                 isRecording = false
-                mainHandler.post { fallback.startListening(onEvent) }
+                mainHandler.post {
+                    if (guarded) onEvent(VoiceEvent.OfflineUnavailable("Offline voice check unavailable"))
+                    else fallback.startListening(onEvent)
+                }
                 return@launch
             }
 
             val sessionId = audioRecord.audioSessionId
             // Only attach hardware AEC/NS when inCallMode (VOICE_COMMUNICATION has active downlink ref);
             // outside Call Mode on MTK/Xiaomi HALs, attaching AEC/NS crushes -70 dBFS mic input to 0.0000!
-            val aec = if (inCallMode && AcousticEchoCanceler.isAvailable()) {
+            val aec = if (usedSource == MediaRecorder.AudioSource.VOICE_COMMUNICATION && AcousticEchoCanceler.isAvailable()) {
                 runCatching { AcousticEchoCanceler.create(sessionId)?.apply { enabled = true } }.getOrNull()
             } else null
-            val ns = if (inCallMode && NoiseSuppressor.isAvailable()) {
+            val ns = if (usedSource == MediaRecorder.AudioSource.VOICE_COMMUNICATION && NoiseSuppressor.isAvailable()) {
                 runCatching { NoiseSuppressor.create(sessionId)?.apply { enabled = true } }.getOrNull()
             } else null
 
             val pcmBuffer = ShortArray(1536) // 96 ms = 3 x 512-sample Silero VAD windows at 16 kHz
             val capturedChunks = ArrayList<FloatArray>(300)
             val sileroVad = createSileroVad()
-            var speechStarted = false
-            var speechChunkCount = 0
-            var trailingSilenceChunks = 0
+            val gate = WhisperSpeechGate(guardedCall = guarded)
+            var lastVoiceNs: Long? = null
             var totalChunks = 0
-            var ambientSum = 0f
-            var noiseFloor = 0.002f
+            var neuralHits = 0
+            var maxGain = 1f
+            var onsetBlock = 0
+            var readyMs = 0L
             var maxObservedRms = 0f
             var stopReason = "unknown"
 
             try {
                 audioRecord.startRecording()
+                check(audioRecord.recordingState == AudioRecord.RECORDSTATE_RECORDING)
+                readyMs = android.os.SystemClock.elapsedRealtime() - requestedAt
                 mainHandler.post { onEvent(VoiceEvent.ListeningStarted) }
 
                 while (isActive && isRecording && sessionSeq.get() == mySessionId) {
-                    val read = audioRecord.read(pcmBuffer, 0, pcmBuffer.size)
-                    if (read <= 0) continue
+                    // A blocked native read cannot be cancelled by a coroutine. Poll in
+                    // guarded mode and preserve exact 96 ms frames for Silero.
+                    var read = 0
+                    val deadline = android.os.SystemClock.elapsedRealtime() + 2500L
+                    while (read < pcmBuffer.size) {
+                        if (!isActive || sessionSeq.get() != mySessionId) return@launch
+                        val n = audioRecord.read(pcmBuffer, read, pcmBuffer.size - read,
+                            if (guarded) AudioRecord.READ_NON_BLOCKING else AudioRecord.READ_BLOCKING)
+                        check(n >= 0) { "Microphone read failed ($n)" }
+                        read += n
+                        if (read < pcmBuffer.size) {
+                            check(android.os.SystemClock.elapsedRealtime() < deadline) { "Microphone frame timeout" }
+                            kotlinx.coroutines.delay(12)
+                        }
+                    }
                     totalChunks++
 
                     val floatChunk = FloatArray(read)
@@ -313,72 +357,49 @@ class SherpaStreamingVoiceController(
                     val rmsDb = (rms * 100f).coerceIn(0f, 10f)
                     mainHandler.post { onRmsChangedListener?.invoke(rmsDb) }
 
-                    // Feed 512-sample frames into Silero Neural VAD when available
-                    if (sileroVad != null && read >= 512) {
+                    // Lift quiet speech for Silero only. Keep the original PCM for Whisper.
+                    val gain = gate.gain(chunkPeak)
+                    maxGain = max(maxGain, gain)
+                    val neural = sileroVad?.let { detector ->
+                        var detected = false
                         var offset = 0
                         while (offset + 512 <= read) {
-                            sileroVad.acceptWaveform(floatChunk.copyOfRange(offset, offset + 512))
+                            detector.acceptWaveform(FloatArray(512) { floatChunk[offset + it] * gain })
+                            detected = detected || detector.isSpeechDetected()
                             offset += 512
                         }
+                        detected
                     }
-
-                    // Calibrate ambient room noise over first 300 ms (skip chunk 1 hardware click)
-                    if (totalChunks <= 3) {
-                        if (totalChunks >= 2) ambientSum += rms
-                        if (totalChunks == 3) {
-                            noiseFloor = (ambientSum / 2f).coerceIn(0.0004f, 0.012f)
-                        }
-                        capturedChunks.add(floatChunk)
-                        continue
-                    }
-
-                    // Fail fast if MediaTek HAL delivers pure zero signal for 1.8s instead of hanging 9.5s
-                    if (!speechStarted && totalChunks >= 18 && maxObservedRms < 0.00025f) {
-                        stopReason = "zero_signal_timeout"
-                        isRecording = false
-                        break
-                    }
-
-                    val startThreshold = max(noiseFloor * 2.0f, 0.0020f)
-                    val continueThreshold = max(noiseFloor * 1.4f, 0.0014f)
-                    val rmsActive = if (!speechStarted) {
-                        rms >= startThreshold || chunkPeak >= 0.012f
-                    } else {
-                        rms >= continueThreshold || chunkPeak >= 0.008f
-                    }
-                    val activeNow = sileroVad?.isSpeechDetected() ?: rmsActive
-
-                    if (activeNow) {
-                        if (!speechStarted) {
-                            speechStarted = true
-                            mainHandler.post {
+                    if (neural == true) neuralHits++
+                    val wasStarted = gate.started
+                    gate.observe(rms, neural)
+                    if (gate.started && gate.quietBlocks == 0) lastVoiceNs = System.nanoTime()
+                    capturedChunks.add(floatChunk)
+                    if (!gate.started && capturedChunks.size > 8) capturedChunks.removeAt(0)
+                    if (!wasStarted && gate.started) {
+                        onsetBlock = totalChunks
+                        mainHandler.post {
+                            if (sessionSeq.get() == mySessionId) {
                                 onBeginningOfSpeechListener?.invoke()
                                 onEvent(VoiceEvent.PartialTranscript("Listening to you..."))
                             }
                         }
-                        speechChunkCount++
-                        trailingSilenceChunks = 0
-                        capturedChunks.add(floatChunk)
-                    } else if (speechStarted) {
-                        trailingSilenceChunks++
-                        capturedChunks.add(floatChunk)
-                    } else {
-                        // Rolling ~480 ms pre-speech buffer so first syllable is never clipped
-                        capturedChunks.add(floatChunk)
-                        if (capturedChunks.size > 5) capturedChunks.removeAt(0)
                     }
-
-                    val pauseNeeded = if (speechChunkCount >= 3) 11 else 15 // ~1.05s once fluent speech detected
-                    val userFinishedNaturally = speechStarted && speechChunkCount >= 2 && trailingSilenceChunks >= pauseNeeded
-                    val maxUtteranceReached = speechStarted && capturedChunks.size >= 270 // ~26s max single turn
-                    val initialSilenceTimeout = !speechStarted && totalChunks >= 88 // ~8.5s total silence
+                    if (!gate.started && totalChunks >= 18 && maxObservedRms < 0.00025f) {
+                        stopReason = "zero_signal_timeout"
+                        isRecording = false
+                        break
+                    }
+                    val userFinishedNaturally = gate.finished
+                    val maxUtteranceReached = gate.started && capturedChunks.size >= 270
+                    val initialSilenceTimeout = !gate.started && totalChunks >= 110
 
                     if (stopRequestedByUser) {
                         stopReason = "manual_stop"
                         isRecording = false
                         break
                     } else if (userFinishedNaturally) {
-                        stopReason = if (sileroVad != null) "silero_vad_pause" else "natural_pause_1.1s"
+                        stopReason = if (sileroVad != null) "silero_vad_pause" else "energy_pause"
                         isRecording = false
                         break
                     } else if (maxUtteranceReached) {
@@ -394,7 +415,7 @@ class SherpaStreamingVoiceController(
             } catch (t: Throwable) {
                 com.praxis.orbit.telemetry.OrbitEvalLogger.logError(context, "WHISPER_RECORD_ERROR | ${t.message}", t)
                 if (sessionSeq.get() == mySessionId) {
-                    mainHandler.post { onEvent(VoiceEvent.Error("Voice capture error.")) }
+                    mainHandler.post { if (sessionSeq.get() == mySessionId) onEvent(VoiceEvent.Error("Voice capture error.")) }
                 }
                 return@launch
             } finally {
@@ -407,30 +428,26 @@ class SherpaStreamingVoiceController(
 
             com.praxis.orbit.telemetry.OrbitEvalLogger.log(
                 context,
-                "WHISPER_VAD | silero=${sileroVad != null} | src=$usedSource | inCall=$inCallMode | noise=${"%.4f".format(noiseFloor)} | peakRms=${"%.4f".format(maxObservedRms)} | speechChunks=$speechChunkCount | totalChunks=$totalChunks | stop=$stopReason"
+                "WHISPER_VAD | silero=${sileroVad != null} | src=$usedSource | inCall=$inCallMode | noise=${"%.4f".format(gate.noise)} | peakRms=${"%.4f".format(maxObservedRms)} | speechChunks=${gate.activeBlocks} | onset=${gate.onset} | onsetBlock=$onsetBlock | neuralHits=$neuralHits | gainMax=$maxGain | readyMs=$readyMs | totalChunks=$totalChunks | stop=$stopReason"
             )
 
             if (sessionSeq.get() != mySessionId) return@launch
 
             if (stopReason == "zero_signal_timeout") {
-                if (usedSource == MediaRecorder.AudioSource.VOICE_COMMUNICATION) {
-                    // Retry with VOICE_RECOGNITION (no HW AEC/NS) before giving up on MediaTek/HyperOS HALs
-                    com.praxis.orbit.telemetry.OrbitEvalLogger.logWarn(
-                        context,
-                        "WHISPER_RETRY_VOICE_RECOGNITION | reason=zero_signal_on_voice_comm"
-                    )
-                    val retryRec = openAudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION)
-                    if (retryRec != null) {
-                        runCatching { retryRec.release() }
-                        mainHandler.post { startListening(onEvent) }
-                        return@launch
+                mainHandler.post {
+                    if (sessionSeq.get() != mySessionId) return@post
+                    if (retrySource == null && usedSource != MediaRecorder.AudioSource.MIC) {
+                        val next = if (usedSource == MediaRecorder.AudioSource.VOICE_COMMUNICATION)
+                            MediaRecorder.AudioSource.VOICE_RECOGNITION else MediaRecorder.AudioSource.MIC
+                        capture(onEvent, next, guarded)
+                    } else {
+                        onEvent(VoiceEvent.Error("No microphone signal. Check the microphone and try again."))
                     }
                 }
-                mainHandler.post { fallback.startListening(onEvent) }
                 return@launch
             }
 
-            val shouldDecode = (speechStarted || (stopReason == "manual_stop" && capturedChunks.size >= 4 && maxObservedRms >= 0.0006f)) && capturedChunks.isNotEmpty()
+            val shouldDecode = (gate.started || (stopReason == "manual_stop" && capturedChunks.size >= 4 && maxObservedRms >= 0.0006f)) && capturedChunks.isNotEmpty()
             if (!shouldDecode) {
                 if (stopReason == "no_speech_timeout") {
                     mainHandler.post { onEvent(VoiceEvent.Error("Didn't hear any speech — tap the orb and speak clearly.")) }
@@ -464,27 +481,91 @@ class SherpaStreamingVoiceController(
                 }
             }
 
-            val stream = rec.createStream()
+            val padding = if (whisperMode) gate.decoderPaddingSamples(sampleRate) else 0
+            val decoderInput = if (padding == 0) merged else merged.copyOf(totalSamples + padding)
             try {
-                stream.acceptWaveform(merged, sampleRate)
-                rec.decode(stream)
-                val rawText = rec.getResult(stream).text.trim()
-                val cleaned = cleanWhisperArtifacts(rawText)
+                val rawText = synchronized(nativeLock) {
+                    if (sessionSeq.get() != mySessionId || recognizer !== rec) return@launch
+                    val stream = rec.createStream()
+                    try {
+                        stream.acceptWaveform(decoderInput, sampleRate)
+                        rec.decode(stream)
+                        rec.getResult(stream).text.trim()
+                    } finally {
+                        stream.release()
+                    }
+                }
+                if (sessionSeq.get() != mySessionId) return@launch
+                val cleaned = cleanWhisperArtifacts(rawText).takeIf { it.any(Char::isLetterOrDigit) }.orEmpty()
                 val decodeMs = (System.nanoTime() - decodeStartNs) / 1_000_000L
+                if (guarded) {
+                    // Remove pre-roll and most trailing silence from the voice sample only.
+                    val first = ((capturedChunks.size - (totalChunks - onsetBlock + 1) - 4) * pcmBuffer.size)
+                        .coerceIn(0, totalSamples)
+                    val last = (totalSamples - (gate.quietBlocks - 1).coerceAtLeast(0) * pcmBuffer.size)
+                        .coerceIn(first, totalSamples)
+                    val decision = when {
+                        cleaned.isBlank() -> "noise" to -1.0
+                        !isActive || sessionSeq.get() != mySessionId -> return@launch
+                        else -> runCatching {
+                            speaker.verify(merged.copyOfRange(first, last), cleaned, neuralHits)
+                        }.getOrElse {
+                            com.praxis.orbit.telemetry.OrbitEvalLogger.logWarn(context,
+                                "VOICE_GATE_ERROR | type="+ it.javaClass.simpleName)
+                            "unavailable" to -1.0
+                        }
+                    }
+                    com.praxis.orbit.telemetry.OrbitEvalLogger.log(context,
+                        "VOICE_GATE | decision=${decision.first} | score=${decision.second} | hits=$neuralHits | decodeMs=$decodeMs")
+                    if (decision.first != "accepted") {
+                        mainHandler.post {
+                            if (sessionSeq.get() == mySessionId) {
+                                if (decision.first == "unavailable") onEvent(VoiceEvent.OfflineUnavailable("Voice check unavailable"))
+                                else onEvent(VoiceEvent.Error("voice_gate"))
+                            }
+                        }
+                        return@launch
+                    }
+                }
                 com.praxis.orbit.telemetry.OrbitEvalLogger.log(
                     context,
-                    "WHISPER_FINAL | decode=${decodeMs}ms | audioSec=${"%.1f".format(totalSamples / 16000f)} | text=\"$cleaned\""
+                    "WHISPER_FINAL | tailSamples=$padding | decode=${decodeMs}ms | audioSec=${"%.1f".format(totalSamples / 16000f)} | text=\"$cleaned\""
                 )
                 if (cleaned.isNotBlank()) {
-                    mainHandler.post { onEvent(VoiceEvent.FinalTranscript(cleaned)) }
+                    mainHandler.post { if (sessionSeq.get() == mySessionId) onEvent(VoiceEvent.FinalTranscript(cleaned, lastVoiceNs = lastVoiceNs)) }
+                    // A/B probe only in the isolated test app. Never send the second
+                    // transcript to the assistant or persist PCM. Skip obsolete sessions.
+                    if (padding > 0 && context.packageName == "com.praxis.orbit.stt" &&
+                        File(context.filesDir, "enable_tail_probe").isFile) {
+                        scope.launch {
+                            kotlinx.coroutines.delay(3200)
+                            runCatching {
+                                val baseline = synchronized(nativeLock) {
+                                    if (sessionSeq.get() != mySessionId || recognizer !== rec) return@synchronized null
+                                    val probe = rec.createStream()
+                                    try {
+                                        probe.acceptWaveform(merged, sampleRate)
+                                        rec.decode(probe)
+                                        cleanWhisperArtifacts(rec.getResult(probe).text.trim())
+                                    } finally {
+                                        probe.release()
+                                    }
+                                }
+                                if (baseline != null) com.praxis.orbit.telemetry.OrbitEvalLogger.log(
+                                    context, "WHISPER_AB | session=$mySessionId | original=$baseline | padded=$cleaned"
+                                )
+                            }.onFailure {
+                                com.praxis.orbit.telemetry.OrbitEvalLogger.logWarn(context, "WHISPER_AB_ERROR | session=$mySessionId")
+                            }
+                        }
+                    }
                 } else {
-                    mainHandler.post { onEvent(VoiceEvent.Error("Could not catch that.")) }
+                    com.praxis.orbit.telemetry.OrbitEvalLogger.log(context, "WHISPER_REJECT | reason=empty_or_noise")
+                    mainHandler.post { if (sessionSeq.get() == mySessionId) onEvent(VoiceEvent.Error("Could not catch that.")) }
                 }
             } catch (t: Throwable) {
                 com.praxis.orbit.telemetry.OrbitEvalLogger.logError(context, "WHISPER_DECODE_ERROR | ${t.message}", t)
                 mainHandler.post { onEvent(VoiceEvent.Error("Speech decode failed.")) }
-            } finally {
-                runCatching { stream.release() }
             }
         }
     }
@@ -508,8 +589,16 @@ class SherpaStreamingVoiceController(
     override fun release() {
         cancelActiveRecording()
         fallback.release()
-        runCatching { recognizer?.release() }
-        recognizer = null
+        speaker.release()
+        val releasedSession = sessionSeq.get()
+        scope.launch {
+            synchronized(nativeLock) {
+                if (sessionSeq.get() == releasedSession) {
+                    runCatching { recognizer?.release() }
+                    recognizer = null
+                }
+            }
+        }
         activeCallback = null
     }
 }

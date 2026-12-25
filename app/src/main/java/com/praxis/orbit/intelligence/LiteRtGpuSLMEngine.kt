@@ -21,7 +21,13 @@ import com.praxis.orbit.models.TaskResponse
 import com.praxis.orbit.telemetry.OrbitEvalLogger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.suspendCoroutine
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -200,9 +206,9 @@ class LiteRtGpuSLMEngine(
             loadedPath = modelFile.absolutePath
             loadedBackendPref = desiredBackend
             loadedSpeculativePref = desiredSpec
+            preWarmGpuGraphLocked(createdEngine)
             // Default startup session is lightweight no-tool chat (zero @Tool schema prefill!)
             recreateConversationLocked("", profile = ConversationProfile.CHAT_NO_TOOLS)
-            preWarmGpuGraphLocked(createdEngine)
             OrbitEvalLogger.log(
                 context,
                 "GEMMA4_INIT_OK | backend=$activeBackendLabel | pref=${desiredBackend.name} | specDecode=$desiredSpec | maxTok=$MAX_ENGINE_TOKENS | file=${modelFile.name} | cache=$cacheDirPath"
@@ -301,7 +307,7 @@ class LiteRtGpuSLMEngine(
         lastSyncedCommitmentsHash = trimCompactDigest(extractCommitmentsDigest(extraContext), MAX_DELTA_DIGEST_CHARS).hashCode()
     }
 
-    private suspend fun preWarmGpuGraphLocked(activeEngine: Engine) {
+    private fun preWarmGpuGraphLocked(activeEngine: Engine) {
         // Lightweight 2-token OpenCL warmup without attaching all 9 @Tool schemas (~2s vs ~17.5s)
         val warmConv = runCatching {
             activeEngine.createConversation(
@@ -314,26 +320,13 @@ class LiteRtGpuSLMEngine(
         }.getOrNull() ?: return
         try {
             val t0 = System.nanoTime()
-            suspendCancellableCoroutine { cont ->
-                warmConv.sendMessageAsync(
-                    Message.of("ok"),
-                    object : MessageCallback {
-                        override fun onMessage(message: Message) = Unit
-                        override fun onDone() {
-                            val ms = (System.nanoTime() - t0) / 1_000_000L
-                            OrbitEvalLogger.log(context, "GEMMA4_PREWARM_OK | ms=$ms")
-                            if (cont.isActive) cont.resume(Unit)
-                        }
-                        override fun onError(throwable: Throwable) {
-                            if (cont.isActive) cont.resume(Unit)
-                        }
-                    }
-                )
-            }
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (_: Throwable) {
-            // Non-fatal prewarm
+            // A blocking call on Dispatchers.IO keeps the native handle alive until return.
+            OrbitEvalLogger.log(context, "GEMMA4_PREWARM_START | sync=true")
+            warmConv.sendMessage(Message.of("ok"), emptyMap())
+            val ms = (System.nanoTime() - t0) / 1_000_000L
+            OrbitEvalLogger.log(context, "GEMMA4_PREWARM_OK | ms=$ms")
+        } catch (t: Exception) {
+            OrbitEvalLogger.logWarn(context, "GEMMA4_PREWARM_FAILED | type=${t.javaClass.simpleName}")
         } finally {
             runCatching { warmConv.close() }
         }
@@ -437,7 +430,11 @@ class LiteRtGpuSLMEngine(
                 var firstTokenMs = -1L
                 val full = StringBuilder()
 
-                return suspendCancellableCoroutine { cont ->
+                // Drain to the terminal callback even if the UI cancels. Never unlock
+                // and close a conversation while native generation is in flight.
+                val owner = currentCoroutineContext()
+                owner.ensureActive()
+                suspendCoroutine<Unit> { cont ->
                     activeConv.sendMessageAsync(
                         Message.of(payload),
                         object : MessageCallback {
@@ -448,44 +445,45 @@ class LiteRtGpuSLMEngine(
                                         firstTokenMs = (System.nanoTime() - startNs) / 1_000_000L
                                     }
                                     full.append(token)
-                                    onToken(token)
+                                    if (owner.isActive) runCatching { onToken(token) }
                                 }
                             }
 
                             @OptIn(ExperimentalApi::class)
                             override fun onDone() {
-                                sessionTurnCount++
-                                val realTokenCount = runCatching { activeConv.getTokenCount() }.getOrDefault(-1)
-                                estimatedSessionTokens = if (realTokenCount > 0) {
-                                    realTokenCount
-                                } else {
-                                    estimatedSessionTokens +
-                                        TokenBudgeter.estimateTokens(payload) +
-                                        TokenBudgeter.estimateTokens(full.toString()) +
-                                        PER_TURN_HIDDEN_TOKEN_OVERHEAD
-                                }
-                                val benchSuffix = runCatching {
-                                    val b = activeConv.getBenchmarkInfo()
-                                    " | prefillTok=${b.lastPrefillTokenCount} prefillTps=${"%.1f".format(b.lastPrefillTokensPerSecond)} decodeTok=${b.lastDecodeTokenCount} decodeTps=${"%.1f".format(b.lastDecodeTokensPerSecond)}"
-                                }.getOrDefault("")
-                                val totalMs = (System.nanoTime() - startNs) / 1_000_000L
-                                val reply = PromptTemplateManager.sanitizeSpokenCallOutput(full.toString(), maxSentences = 2)
-                                recordRollingTurn(cleaned.substringAfterLast("Primary User Utterance:", cleaned).take(90), reply)
-                                val msg = "GEMMA4_$activeBackendLabel | profile=${activeProfile?.name} | tools=$hasActiveTools | ttft=${firstTokenMs}ms | total=${totalMs}ms | turn=$sessionTurnCount | tok=$estimatedSessionTokens (real=${realTokenCount > 0})$benchSuffix | input=\"$cleaned\" | reply=\"$reply\""
-                                OrbitEvalLogger.log(context, msg)
-                                if (cont.isActive) {
-                                    cont.resume(reply.ifBlank { "I'm with you — tell me a little more." })
-                                }
+                                cont.resume(Unit)
                             }
 
                             override fun onError(throwable: Throwable) {
-                                if (cont.isActive) {
-                                    cont.resumeWithException(throwable)
-                                }
+                                cont.resumeWithException(throwable)
                             }
                         }
                     )
                 }
+                // Query native counters outside the JNI callback, still under the mutex.
+                sessionTurnCount++
+                @OptIn(ExperimentalApi::class)
+                val realTokenCount = runCatching { activeConv.getTokenCount() }.getOrDefault(-1)
+                estimatedSessionTokens = if (realTokenCount > 0) {
+                    realTokenCount
+                } else {
+                    estimatedSessionTokens +
+                        TokenBudgeter.estimateTokens(payload) +
+                        TokenBudgeter.estimateTokens(full.toString()) +
+                        PER_TURN_HIDDEN_TOKEN_OVERHEAD
+                }
+                @OptIn(ExperimentalApi::class)
+                val benchSuffix = runCatching {
+                    val b = activeConv.getBenchmarkInfo()
+                    " | prefillTok=${b.lastPrefillTokenCount} prefillTps=${"%.1f".format(b.lastPrefillTokensPerSecond)} decodeTok=${b.lastDecodeTokenCount} decodeTps=${"%.1f".format(b.lastDecodeTokensPerSecond)}"
+                }.getOrDefault("")
+                val totalMs = (System.nanoTime() - startNs) / 1_000_000L
+                val reply = PromptTemplateManager.sanitizeSpokenCallOutput(full.toString(), maxSentences = 2)
+                recordRollingTurn(cleaned.substringAfterLast("Primary User Utterance:", cleaned).take(90), reply)
+                val msg = "GEMMA4_$activeBackendLabel | profile=${activeProfile?.name} | tools=$hasActiveTools | ttft=${firstTokenMs}ms | total=${totalMs}ms | turn=$sessionTurnCount | tok=$estimatedSessionTokens (real=${realTokenCount > 0})$benchSuffix | input=\"$cleaned\" | reply=\"$reply\""
+                OrbitEvalLogger.log(context, msg)
+                owner.ensureActive()
+                return reply.ifBlank { "I'm with you - tell me a little more." }
             }
 
             try {
@@ -555,7 +553,7 @@ class LiteRtGpuSLMEngine(
         onToken: (String) -> Unit
     ): String = converseStreaming(
         userInput = userInput,
-        systemPersonaHint = "User name: $userName. $moodToneHint\n$lifeDossier",
+        systemPersonaHint = "User name: $userName. $moodToneHint\n" + callContext(userInput, lifeDossier),
         onToken = onToken
     )
 
@@ -579,7 +577,7 @@ class LiteRtGpuSLMEngine(
         wavBytes: ByteArray,
         contextHint: String,
         onToken: (String) -> Unit
-    ): String? {
+    ): String? = mutex.withLock {
         if (engine == null) return null
         val activeConv = conversation ?: return null
         return runCatching {
@@ -588,7 +586,8 @@ class LiteRtGpuSLMEngine(
                 Content.Text(contextHint.take(MAX_SYSTEM_EXTRA_CHARS))
             )
             val sb = StringBuilder()
-            kotlinx.coroutines.suspendCancellableCoroutine<String> { cont ->
+            val owner = currentCoroutineContext()
+            suspendCoroutine<String> { cont ->
                 activeConv.sendMessageAsync(
                     Message.of(contentList),
                     object : MessageCallback {
@@ -596,16 +595,16 @@ class LiteRtGpuSLMEngine(
                             val chunk = message.toString()
                             if (chunk.isNotEmpty()) {
                                 sb.append(chunk)
-                                onToken(chunk)
+                                if (owner.isActive) runCatching { onToken(chunk) }
                             }
                         }
 
                         override fun onDone() {
-                            if (cont.isActive) cont.resumeWith(Result.success(sb.toString().trim()))
+                            cont.resumeWith(Result.success(sb.toString().trim()))
                         }
 
                         override fun onError(throwable: Throwable) {
-                            if (cont.isActive) cont.resumeWith(Result.failure(throwable))
+                            cont.resumeWith(Result.failure(throwable))
                         }
                     }
                 )
@@ -616,7 +615,10 @@ class LiteRtGpuSLMEngine(
     }
 
     override fun release() {
-        closeInternal()
+        // Queue behind any active send without blocking the main thread.
+        CoroutineScope(Dispatchers.Default).launch(start = CoroutineStart.UNDISPATCHED) {
+            mutex.withLock { withContext(Dispatchers.IO) { closeInternal() } }
+        }
     }
 
     private fun closeInternal() {
@@ -644,7 +646,7 @@ class LiteRtGpuSLMEngine(
         private const val MAX_SYSTEM_EXTRA_CHARS = 1400
 
         private val TOOL_INTENT_REGEX = Regex(
-            """\b(?:call|dial|ring|whatsapp|sms|text|message|email|alarm|wake|timer|remind|reminder|reminders|cancel|delete|reschedule|postpone|briefing|check-in|checkin|calendar|meeting|event|schedule|book|slot|note|notes|jot|grocery|list|launch|navigate|directions|maps|play|song|music|settings?|wifi|wi-fi|bluetooth|remember|save|store|goal|birthday|update|replace|change|missed|notification|notifications|expense|expenses|bill|bills|spend|spent|contact|contacts|number|phonebook|vault|doc|document|pdf|screenshot|image|photo|rc|insurance|policy|eway|e-way|nda|lease|pan|aadhaar|aadhar|passport|bank|lab|blood|medical|report|mask|redact|share|expiry|expires|valid)\b|^\s*open\b|\bopen\s+(?:the\s+)?(?:app|settings?|whatsapp|maps|chrome|camera|youtube|spotify|calendar|notes?|vault|pdf|doc|file|photo|image|screenshot|wifi|wi-fi|bluetooth)\b""",
+            """\b(?:call|dial|ring|whatsapp|sms|text|message|email|alarm|wake|timer|remind|reminder|reminders|cancel|delete|reschedule|postpone|briefing|check-in|checkin|calendar|meeting|event|schedule|book(?=\s+\w)|slot|note|notes|jot|grocery|list|launch|navigate|directions|maps|play|song|music|settings?|wifi|wi-fi|bluetooth|remember|save|store|goal|birthday|update|replace|change|missed|notification|notifications|expense|expenses|bill|bills|spend|spent|contact|contacts|number|phonebook|vault|doc|document|pdf|screenshot|image|photo|rc|insurance|policy|eway|e-way|nda|lease|pan|aadhaar|aadhar|passport|bank|lab|blood|medical|report|mask|redact|share|expiry|expires|valid)\b|^\s*open\b|\bopen\s+(?:the\s+)?(?:app|settings?|whatsapp|maps|chrome|camera|youtube|spotify|calendar|notes?|vault|pdf|doc|file|photo|image|screenshot|wifi|wi-fi|bluetooth)\b""",
             RegexOption.IGNORE_CASE
         )
 
@@ -703,6 +705,25 @@ class LiteRtGpuSLMEngine(
                 .map { it.trim() }
                 .firstOrNull { it.startsWith("Active Document:") && it.length > 18 }
                 ?.take(420)
+        }
+
+        // Keep full context for requests, personal references and follow-ups. For
+        // standalone statements, avoid prefilling unrelated plans and vault entries.
+        private val contextCue = Regex(
+            """(?i)\b(i|my|me|mine|we|us|our|you|your|it|this|that|those|them|he|she|his|her|they|what|why|when|how|who|where|which|can|could|would|should|tell|give|show|find|help|today|tomorrow|yesterday|next|last|again|more)\b"""
+        )
+        internal fun callContext(input: String, dossier: String): String {
+            if (input.contains('?') || input.count { it == ' ' } < 3 ||
+                contextCue.containsMatchIn(input) || TOOL_INTENT_REGEX.containsMatchIn(input) ||
+                dossier.contains("Active Document:") || dossier.contains("Active Incoming Reminder Call Topic:")) {
+                return dossier
+            }
+            val terms = input.lowercase().split(Regex("""[^\p{L}\p{N}]+"""))
+                .filter { it.length >= 4 }.toSet()
+            if (terms.isEmpty()) return dossier
+            return dossier.lineSequence().filter { line ->
+                terms.any { line.contains(it, ignoreCase = true) }
+            }.distinct().joinToString("\n").take(320)
         }
 
         internal fun trimCompactDigest(digest: String, maxChars: Int = MAX_DELTA_DIGEST_CHARS): String {

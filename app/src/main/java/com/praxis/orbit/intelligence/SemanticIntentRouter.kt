@@ -38,6 +38,10 @@ object SemanticIntentRouter {
     @Volatile
     private var anchorVecs: List<Pair<SemanticFastIntent, QuantizedEmbedding>> = emptyList()
 
+    internal fun warmUp() {
+        if (LocalSemanticEmbedder.isNeuralActive()) ensureAnchors()
+    }
+
     private fun ensureAnchors(): List<Pair<SemanticFastIntent, QuantizedEmbedding>> {
         val ver = LocalSemanticEmbedder.modelVersion
         if (ver == cachedVersion && anchorVecs.isNotEmpty()) return anchorVecs

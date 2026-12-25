@@ -104,12 +104,12 @@ object TwoStageEndpointPolicy {
         val words = clean.split(Regex("""\s+""")).filter { it.isNotEmpty() }
         if (words.isEmpty()) return NORMAL_PAUSE_MS
 
+        // "Call my ...", "open the ..." and "show me ..." still need an object.
+        if (words.last() in CONTINUATION_TRAILING_WORDS || clean == "show me") {
+            return PATIENT_PAUSE_MS
+        }
         if (words.size == 2 && words.first() in setOf("call", "dial", "open", "show")) {
             return SHORT_PAUSE_MS
-        }
-        val last = words.last()
-        if (last in CONTINUATION_TRAILING_WORDS) {
-            return PATIENT_PAUSE_MS
         }
         // Longer fluent statements finish cleanly without cutting off mid-thought
         return if (speechDurationMs >= 4_000L && words.size >= 8) 950L else NORMAL_PAUSE_MS

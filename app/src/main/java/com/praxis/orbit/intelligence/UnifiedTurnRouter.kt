@@ -90,6 +90,21 @@ object UnifiedTurnRouter {
             phoneticHints = contactCorrection.phoneticHints
         )
 
+        return routePrepared(context, contactCorrection, gerAssessment, ledger, userName,
+            launchImmediately, pendingProposal, lastResolvedContact)
+    }
+
+    internal fun routePrepared(
+        context: Context,
+        contactCorrection: ContactCorrectionResult,
+        gerAssessment: AsrGerAssessment,
+        ledger: PersonalMemoryLedger,
+        userName: String,
+        launchImmediately: Boolean,
+        pendingProposal: PendingActionProposal? = null,
+        lastResolvedContact: ContactMatch? = null
+    ): UnifiedRouteDecision {
+        val normalized = contactCorrection.correctedText.trim()
         if (!gerAssessment.shouldBypassBlindFastAction) {
             if (pendingProposal != null && !ConfirmOnceActionGate.isExpired(pendingProposal)) {
                 if (ConfirmOnceActionGate.isAffirmative(normalized)) {

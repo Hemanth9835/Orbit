@@ -33,6 +33,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
@@ -55,6 +56,26 @@ class OrbitCallController(
     private val brainRepository: BrainRepository? = null
 ) {
     private val audioManager = OrbitCallAudioManager(context)
+    private val speechTest get() = context.packageName == "com.praxis.orbit.stt"
+    private var quietTest = false
+    private var micEpoch = 0L
+    private var lastMicPulse = 0L
+    private var recoveryCount = 0
+    private fun micPulse() { lastMicPulse = android.os.SystemClock.elapsedRealtime() }
+    private fun checkMic() {
+        val state = _state.value
+        if (!speechTest || !isCallActive || state.isMuted || state.isOfflineSpeechUnavailable ||
+            state.phase !in listOf(OrbitCallPhase.LISTENING, OrbitCallPhase.USER_SPEAKING) ||
+            lastMicPulse == 0L || android.os.SystemClock.elapsedRealtime() - lastMicPulse < 8000L) return
+        OrbitEvalLogger.log(context, "MIC_RECOVERY | attempt=" + (++recoveryCount))
+        if (recoveryCount <= 2) beginHandsFreeListening()
+        else {
+            lastMicPulse = 0L
+            micEpoch++
+            (voiceInputController as? com.praxis.orbit.input.HybridVoiceController)?.closeLiveSession()
+            _state.update { it.copy(phase = OrbitCallPhase.LISTENING, isMuted = true, statusHint = "Unmute to retry") }
+        }
+    }
 
     private val _state = MutableStateFlow(OrbitCallState())
     val state: StateFlow<OrbitCallState> = _state.asStateFlow()
@@ -176,6 +197,20 @@ class OrbitCallController(
         audioManager.enterCallAudio(speakerOn = _state.value.isSpeakerOn)
         startDurationTimer()
 
+        // Fill the existing TTL cache before the first transcript needs contacts.
+        scope.launch(Dispatchers.IO) {
+            runCatching { com.praxis.orbit.execution.InnerCircleContactCorrector.loadPhoneContactsCached(context) }
+        }
+        scope.launch(Dispatchers.Default) {
+            runCatching { com.praxis.orbit.intelligence.SemanticIntentRouter.warmUp() }
+        }
+        recoveryCount = 0
+        quietTest = speechTest && java.io.File(context.filesDir, "quiet_voice_test").isFile
+        if (quietTest) {
+            OrbitEvalLogger.log(context, "VOICE_TEST_START | quiet=true")
+            beginHandsFreeListening()
+            return
+        }
         val greeting = opener.spokenGreeting
         appendTurn("assistant", greeting)
         _state.update {
@@ -202,6 +237,8 @@ class OrbitCallController(
         val nextMuted = !_state.value.isMuted
         _state.update { it.copy(isMuted = nextMuted, voiceAmplitude = 0f) }
         if (nextMuted) {
+            micEpoch++
+            lastMicPulse = 0L
             rearmJob?.cancel()
             (voiceInputController as? com.praxis.orbit.input.HybridVoiceController)?.closeLiveSession()
                 ?: voiceInputController.stopListening()
@@ -270,6 +307,12 @@ class OrbitCallController(
         } ?: voiceInputController.stopListening()
         audioManager.releaseCallAudio()
 
+        if (quietTest) {
+            OrbitEvalLogger.log(context, "VOICE_TEST_END | quiet=true")
+            resetInternalSession()
+            _state.value = OrbitCallState(phase = OrbitCallPhase.IDLE)
+            return
+        }
         val finishedSessionId = _state.value.sessionId.ifBlank { "call_${System.currentTimeMillis()}" }
         val snapshotTurns = turns.toList()
         val deferredHint = deferred.firstOrNull()?.let { d ->
@@ -337,13 +380,14 @@ class OrbitCallController(
     private fun beginHandsFreeListening() {
         if (!isCallActive || _state.value.isMuted) return
         rearmJob?.cancel()
-
+        val epoch = ++micEpoch
+        micPulse()
         _state.update {
             it.copy(
                 phase = OrbitCallPhase.LISTENING,
                 livePartialTranscript = "",
                 voiceAmplitude = 0.08f,
-                statusHint = null
+                statusHint = "Starting microphone"
             )
         }
 
@@ -357,7 +401,9 @@ class OrbitCallController(
                 }
             }
             hybrid.onRmsChangedListener = { rmsDb ->
-                if (isCallActive) {
+                if (isCallActive && epoch == micEpoch) {
+                    micPulse()
+                    recoveryCount = 0
                     val normalized = (rmsDb / 10f).coerceIn(0f, 1f)
                     _state.update { it.copy(voiceAmplitude = normalized) }
                 }
@@ -393,10 +439,21 @@ class OrbitCallController(
         }
 
         voiceInputController.startListening { event ->
-            if (!isCallActive) return@startListening
+            if (!isCallActive || epoch != micEpoch || _state.value.isMuted) return@startListening
+            micPulse()
             when (event) {
                 is VoiceEvent.ListeningStarted -> {
-                    _state.update { it.copy(phase = OrbitCallPhase.LISTENING) }
+                    val needsReference = speechTest &&
+                        (voiceInputController as? com.praxis.orbit.input.HybridVoiceController)?.hasVoiceReference == false
+                    _state.update { it.copy(
+                        phase = OrbitCallPhase.LISTENING,
+                        livePartialTranscript = "",
+                        statusHint = when {
+                            needsReference -> "Say: Please learn my voice for this call"
+                            quietTest -> "Listening - voice test"
+                            else -> null
+                        }
+                    ) }
                 }
 
                 is VoiceEvent.PartialTranscript -> {
@@ -411,10 +468,17 @@ class OrbitCallController(
                 is VoiceEvent.FinalTranscript -> {
                     consecutiveSilenceCount = 0
                     detachSpeechHooks()
+                    if (quietTest) {
+                        _state.update { it.copy(livePartialTranscript = "", currentOrbitLine = event.text,
+                            phase = OrbitCallPhase.LISTENING, statusHint = "Captured") }
+                        rearmJob = scope.launch { delay(450); beginHandsFreeListening() }
+                        return@startListening
+                    }
                     handleUserSpokenTurn(
                         rawTranscript = event.text,
                         rawAlternatives = event.alternatives,
-                        asrConfidence = event.confidence
+                        asrConfidence = event.confidence,
+                        lastVoiceNs = event.lastVoiceNs
                     )
                 }
 
@@ -432,10 +496,14 @@ class OrbitCallController(
 
                 is VoiceEvent.Error -> {
                     detachSpeechHooks()
-                    handleListeningSilenceOrError()
+                    if (quietTest || event.message == "voice_gate") {
+                        rearmJob = scope.launch { delay(150); beginHandsFreeListening() }
+                    } else handleListeningSilenceOrError()
                 }
 
-                is VoiceEvent.Stopped,
+                is VoiceEvent.Stopped -> if (speechTest) {
+                    rearmJob = scope.launch { delay(250); beginHandsFreeListening() }
+                }
                 is VoiceEvent.Processing -> Unit
             }
         }
@@ -500,8 +568,11 @@ class OrbitCallController(
     private fun handleUserSpokenTurn(
         rawTranscript: String,
         rawAlternatives: List<String> = emptyList(),
-        asrConfidence: Float? = null
+        asrConfidence: Float? = null,
+        lastVoiceNs: Long? = null
     ) {
+        if (quietTest) return
+        val correctionStartNs = System.nanoTime()
         val allBeams = (rawAlternatives + listOf(rawTranscript))
             .map { it.trim() }
             .filter { it.isNotEmpty() }
@@ -511,7 +582,7 @@ class OrbitCallController(
             handleListeningSilenceOrError()
             return
         }
-        val normalizedAlts = allBeams
+        val normalizedAlts = if (allBeams.size == 1) listOf(preNormalized) else allBeams
             .map { VoiceTranscriptNormalizer.normalize(it).trim() }
             .filter { it.isNotEmpty() }
             .distinct()
@@ -522,6 +593,7 @@ class OrbitCallController(
             alternatives = normalizedAlts
         )
         val normalized = contactFix.correctedText.trim()
+        OrbitEvalLogger.logSpeechResult(context, "CALL", correctionStartNs, rawTranscript, normalized)
         if (normalized.isBlank()) {
             handleListeningSilenceOrError()
             return
@@ -532,21 +604,36 @@ class OrbitCallController(
                 "VOICE_FIX | surface=CALL | raw=\"${rawTranscript.trim()}\" | beams=${allBeams.size} | fixed=\"$normalized\""
             )
         }
-        val gerContextBlock = com.praxis.orbit.input.AsrGerGate.assess(
+        val gerAssessment = com.praxis.orbit.input.AsrGerGate.assess(
             primaryText = normalized,
             alternatives = listOf(normalized) + normalizedAlts.drop(1),
             confidence = asrConfidence,
             phoneticHints = contactFix.phoneticHints
-        ).buildGerContextBlock()
+        )
+        val gerContextBlock = gerAssessment.buildGerContextBlock()
 
         val userName = _state.value.userName
         val mood = MoodDetector.detect(normalized)
 
+        // A shared monotonic clock, including VAD tail and decoding for Whisper.
+        val origin = lastVoiceNs ?: correctionStartNs
+        val seen = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+        fun mark(metric: String) {
+            if (!seen.add(metric)) return
+            val ms = (System.nanoTime() - origin) / 1_000_000L
+            val basis = if (lastVoiceNs == null) "transcript" else "lastVadBlock"
+            scope.launch(Dispatchers.IO) {
+                OrbitEvalLogger.log(context, "CALL_LATENCY | turn=$correctionStartNs | basis=$basis | $metric=${ms}ms")
+            }
+        }
+        mark("corrected")
         appendTurn("user", normalized)
         (voiceInputController as? com.praxis.orbit.input.HybridVoiceController)?.setThinking(true)
         _state.update {
             it.copy(
                 phase = OrbitCallPhase.THINKING,
+                currentOrbitLine = "",
+                onReplyDrawn = { mark("ttfv") },
                 livePartialTranscript = "",
                 detectedMood = mood,
                 voiceAmplitude = 0.2f,
@@ -567,6 +654,7 @@ class OrbitCallController(
                 text = farewell,
                 speechRate = mood.ttsSpeechRate,
                 pitch = mood.ttsPitch,
+                onFirstSentenceStart = { mark("ttfa") },
                 onAllDone = { endCall() }
             )
             return
@@ -600,22 +688,23 @@ class OrbitCallController(
                     sentence = chunk,
                     flushFirst = firstClause,
                     speechRate = mood.ttsSpeechRate,
-                    pitch = mood.ttsPitch
+                    pitch = mood.ttsPitch,
+                    onPlaybackStart = { mark("ttfa") }
                 )
                 firstClause = false
             }
 
             val replyText = withContext(Dispatchers.Default) {
                 val ledger = com.praxis.orbit.memory.PersonalMemoryLedger.shared(context)
-                val routeDecision = com.praxis.orbit.intelligence.UnifiedTurnRouter.route(
+                val routeDecision = com.praxis.orbit.intelligence.UnifiedTurnRouter.routePrepared(
                     context = context,
-                    rawInput = normalized,
-                    rawAlternatives = normalizedAlts,
-                    asrConfidence = asrConfidence,
+                    contactCorrection = contactFix,
+                    gerAssessment = gerAssessment,
                     ledger = ledger,
                     userName = userName,
                     launchImmediately = false
                 )
+                mark("routed")
                 if (routeDecision is com.praxis.orbit.intelligence.UnifiedRouteDecision.InstantPhoneContext) {
                     val fastReply = routeDecision.outcome.spokenReply.trim()
                     if (fastReply.isNotEmpty()) {
@@ -628,24 +717,31 @@ class OrbitCallController(
                 }
 
                 val brainDao = withContext(Dispatchers.IO) { TaskDatabase.getInstance(context).brainDao() }
-                val dossier = runCatching {
-                    LifeDossierBuilder(brainDao).build(
-                        userName = userName,
-                        currentQuery = normalized,
-                        maxDossierTokens = 320
-                    )
-                }.getOrNull()
+                val dossierTask = async(Dispatchers.IO) {
+                    runCatching {
+                        LifeDossierBuilder(brainDao).build(
+                            userName = userName,
+                            currentQuery = normalized,
+                            maxDossierTokens = 320
+                        )
+                    }.getOrNull()
+                }
 
                 val rawReply = if (DecisionSimulatorEngine.isDecisionDilemma(normalized)) {
                     val simReply = DecisionSimulatorEngine.simulateAndRecord(
                         userInput = normalized,
-                        activeGoals = dossier?.activeGoals.orEmpty(),
+                        activeGoals = dossierTask.await()?.activeGoals.orEmpty(),
                         brainDao = brainDao,
                         sessionId = _state.value.sessionId.takeIf { it.isNotBlank() }
                     ).spokenResponse
                     simReply
                 } else {
-                    val todayEvents = withContext(Dispatchers.IO) {
+                    val graphTask = async(Dispatchers.IO) {
+                        runCatching {
+                            com.praxis.orbit.memory.KbV2Engine.shared(context).compileSubGraph(normalized)
+                        }.getOrDefault("")
+                    }
+                    val todayEventsTask = async(Dispatchers.IO) {
                         runCatching {
                             com.praxis.orbit.execution.NativeScheduleReader.readEventsForDate(
                                 context,
@@ -653,14 +749,24 @@ class OrbitCallController(
                             )
                         }.getOrDefault(emptyList())
                     }
-                    val savedPlans = ledger.getCommitments()
-                        .filterNot { com.praxis.orbit.memory.PersonalMemoryLedger.isJunkCommitmentDetail(it.detail) }
-                        .take(5)
-                    val vaultDigest = withContext(Dispatchers.IO) {
+                    val vaultDigestTask = async(Dispatchers.IO) {
                         runCatching {
                             com.praxis.orbit.vault.ConfidentialVaultService.buildRecentVaultDigest(context, limit = 3)
                         }.getOrDefault("")
                     }
+                    val photoHitsTask = async(Dispatchers.IO) {
+                        runCatching {
+                            val allPhotos = com.praxis.orbit.vault.PhotoMemoryEngine.loadIndex(context)
+                            com.praxis.orbit.vault.PhotoMemoryEngine.searchRecords(allPhotos, normalized, limit = 3)
+                        }.getOrDefault(emptyList())
+                    }
+                    val savedPlans = ledger.getCommitments()
+                        .filterNot { com.praxis.orbit.memory.PersonalMemoryLedger.isJunkCommitmentDetail(it.detail) }
+                        .take(5)
+                    val todayEvents = todayEventsTask.await()
+                    val vaultDigest = vaultDigestTask.await()
+                    val photoHits = photoHitsTask.await()
+                    val dossier = dossierTask.await()
                     val enrichedDossier = buildString {
                         append(dossier?.formattedBlock.orEmpty())
                         if (todayEvents.isNotEmpty() || savedPlans.isNotEmpty()) {
@@ -670,12 +776,6 @@ class OrbitCallController(
                                 savedPlans.map { "${it.timeLabel.ifBlank { it.kind }} ${it.detail}".trim() }
                             appendLine(parts.distinct().joinToString("; "))
                         }
-                        val photoHits = withContext(Dispatchers.IO) {
-                            runCatching {
-                                val allPhotos = com.praxis.orbit.vault.PhotoMemoryEngine.loadIndex(context)
-                                com.praxis.orbit.vault.PhotoMemoryEngine.searchRecords(allPhotos, normalized, limit = 3)
-                            }.getOrDefault(emptyList())
-                        }
                         if (photoHits.isNotEmpty()) {
                             if (isNotBlank()) appendLine()
                             appendLine("Matching Gallery Photos: " + photoHits.joinToString("; ") { hit ->
@@ -683,11 +783,7 @@ class OrbitCallController(
                                 "${hit.displayName}$place"
                             })
                         }
-                        val kbSubGraph = withContext(Dispatchers.IO) {
-                            runCatching {
-                                com.praxis.orbit.memory.KbV2Engine.shared(context).compileSubGraph(normalized)
-                            }.getOrDefault("")
-                        }
+                        val kbSubGraph = graphTask.await()
                         if (kbSubGraph.isNotBlank()) {
                             if (isNotBlank()) appendLine()
                             appendLine(kbSubGraph)
@@ -706,6 +802,7 @@ class OrbitCallController(
                         val label = if (turn.role == "user") userName else "Orbit"
                         "$label: ${turn.text}"
                     }
+                    mark("modelRequest")
                     engineProvider().converseInCallStreaming(
                         userName = userName,
                         userInput = normalized,
@@ -714,12 +811,13 @@ class OrbitCallController(
                         moodToneHint = mood.companionToneHint,
                         onToken = { token ->
                             if (!isCallActive) return@converseInCallStreaming
+                            if (token.isNotEmpty()) mark("ttft")
                             accumulated.append(token)
-                            ttsBuffer.appendToken(token)
                             val liveText = accumulated.toString().trim()
                             if (liveText.isNotEmpty()) {
                                 _state.update { it.copy(currentOrbitLine = liveText) }
                             }
+                            ttsBuffer.appendToken(token)
                         }
                     )
                 }
@@ -768,6 +866,7 @@ class OrbitCallController(
                     text = replyText,
                     speechRate = mood.ttsSpeechRate,
                     pitch = mood.ttsPitch,
+                    onFirstSentenceStart = { mark("ttfa") },
                     onAllDone = onDoneRearm
                 )
             }
@@ -847,6 +946,7 @@ class OrbitCallController(
             while (isCallActive) {
                 delay(1_000L)
                 if (isCallActive) {
+                    checkMic()
                     _state.update { it.copy(elapsedSeconds = it.elapsedSeconds + 1) }
                 }
             }
@@ -895,6 +995,7 @@ class OrbitCallController(
         thinkingJob?.cancel()
         rearmJob?.cancel()
         detachSpeechHooks()
+        (voiceInputController as? com.praxis.orbit.input.HybridVoiceController)?.inCallMode = false
         audioManager.releaseCallAudio()
     }
 

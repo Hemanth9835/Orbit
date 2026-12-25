@@ -1,5 +1,6 @@
 package com.praxis.orbit.ui
 
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -245,7 +246,11 @@ private fun ActiveHandsFreeCallContent(
     ) {
         // Minimal top status line (zero "Orbit" branding, zero "100% On-Device" badge, zero mood pill)
         Text(
-            text = phaseLabel(callState.phase, callState.isMuted).uppercase(Locale.ROOT),
+            text = if (callState.phase == OrbitCallPhase.LISTENING && !callState.isMuted &&
+                callState.statusHint == "Starting microphone") "STARTING MICROPHONE"
+            else if (!callState.isMuted && callState.phase == OrbitCallPhase.LISTENING &&
+                callState.statusHint != null) callState.statusHint
+            else phaseLabel(callState.phase, callState.isMuted).uppercase(Locale.ROOT),
             color = CallMint.copy(alpha = 0.85f),
             fontSize = 11.sp,
             letterSpacing = 2.sp,
@@ -269,7 +274,12 @@ private fun ActiveHandsFreeCallContent(
 
             Spacer(modifier = Modifier.height(34.dp))
 
+            val streaming = callState.onReplyDrawn != null && callState.currentOrbitLine.isNotBlank() &&
+                callState.phase in listOf(OrbitCallPhase.THINKING, OrbitCallPhase.ORBIT_SPEAKING)
             val latestSubtitle = when {
+                streaming -> callState.currentOrbitLine
+                callState.phase == OrbitCallPhase.LISTENING && callState.statusHint == "Listening - voice test" ->
+                    callState.currentOrbitLine.ifBlank { "Voice ready" }
                 callState.livePartialTranscript.isNotBlank() -> callState.livePartialTranscript
                 callState.showCaptions -> callState.captions.lastOrNull()?.text.orEmpty()
                 else -> callState.captions.lastOrNull { it.role == "assistant" }?.text.orEmpty()
@@ -288,7 +298,10 @@ private fun ActiveHandsFreeCallContent(
                     textAlign = TextAlign.Center,
                     maxLines = if (callState.showCaptions) 6 else 3,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 8.dp)
+                    modifier = Modifier.padding(horizontal = 8.dp).drawWithContent {
+                        drawContent()
+                        if (streaming) callState.onReplyDrawn?.invoke()
+                    }
                 )
             }
         }

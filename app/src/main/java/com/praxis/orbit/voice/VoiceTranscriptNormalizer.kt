@@ -150,7 +150,7 @@ object VoiceTranscriptNormalizer {
         )
         text = text.replace(Regex("""\bin\s+my\s+(?:true|through)\s+camera\b""", RegexOption.IGNORE_CASE), "through my camera")
         text = text.replace(Regex("""\btrue\s+camera\b""", RegexOption.IGNORE_CASE), "through camera")
-        text = text.replace(Regex("""\b(?:usually|usely)\s+right\b""", RegexOption.IGNORE_CASE), "usually write")
+        text = text.replace(Regex("""\busely\s+right\b""", RegexOption.IGNORE_CASE), "usually write")
         text = text.replace(Regex("""\bgive\s+me\s+a\s+the\s+(photos?|images?|pictures?)\b""", RegexOption.IGNORE_CASE), "give me the $1")
         text = text.replace(Regex("""\bslideshall\b""", RegexOption.IGNORE_CASE), "SlideShare")
 
@@ -171,7 +171,8 @@ object VoiceTranscriptNormalizer {
 
         if (techContextRegex.containsMatchIn(text)) {
             text = text.replace(Regex("""\bmillilit(?:er|re)s?\b""", RegexOption.IGNORE_CASE), "ML")
-            text = text.replace(Regex("""\bequal\b""", RegexOption.IGNORE_CASE), "SQL")
+            // A technical topic alone is insufficient evidence to rewrite a comparison.
+            text = text.replace(Regex("""\bML\s+and\s+equal\b""", RegexOption.IGNORE_CASE), "ML and SQL")
         }
 
         if (workContextRegex.containsMatchIn(text)) {

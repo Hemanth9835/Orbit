@@ -6,6 +6,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TwoStageEndpointPolicyTest {
+    @Test
+    fun `two word prefixes allow a pause before the name or object`() {
+        listOf("call my", "open the", "show me", "dial a").forEach {
+            assertEquals(it, TwoStageEndpointPolicy.PATIENT_PAUSE_MS, TwoStageEndpointPolicy.requiredSilenceMs(it, 700L))
+        }
+        assertEquals(TwoStageEndpointPolicy.SHORT_PAUSE_MS, TwoStageEndpointPolicy.requiredSilenceMs("open maps", 700L))
+    }
+
 
     @Test
     fun `cleanZipformerText formats all-caps streaming output and keeps acronyms`() {

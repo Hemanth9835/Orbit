@@ -186,7 +186,8 @@ class SherpaNeuralTtsEngine(
     fun enqueueStreamedSentence(
         sentence: String,
         flushFirst: Boolean,
-        speechRate: Float = 1.0f
+        speechRate: Float = 1.0f,
+        onPlaybackStart: (() -> Unit)? = null
     ) {
         val cleaned = sentence.trim()
         if (cleaned.isBlank()) return
@@ -211,13 +212,20 @@ class SherpaNeuralTtsEngine(
             activeTrack = track
             try {
                 track.play()
+                var first = true
                 tts.generateWithCallback(
                     text = cleaned,
                     sid = DEFAULT_VCTK_SPEAKER_ID,
                     speed = speed
                 ) { chunk ->
                     if (generationSeq.get() != genId) return@generateWithCallback 0
-                    if (chunk.isNotEmpty()) writeFloatSamples(track, chunk)
+                    if (chunk.isNotEmpty()) {
+                        writeFloatSamples(track, chunk)
+                        if (first) {
+                            first = false
+                            onPlaybackStart?.invoke()
+                        }
+                    }
                     if (generationSeq.get() == genId) 1 else 0
                 }
             } catch (t: Throwable) {

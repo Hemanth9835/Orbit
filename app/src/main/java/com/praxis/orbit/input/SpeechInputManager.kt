@@ -18,7 +18,8 @@ sealed interface VoiceEvent {
     data class FinalTranscript(
         val text: String,
         val alternatives: List<String> = emptyList(),
-        val confidence: Float? = null
+        val confidence: Float? = null,
+        val lastVoiceNs: Long? = null
     ) : VoiceEvent
     data class OfflineUnavailable(val message: String) : VoiceEvent
     data class Error(val message: String) : VoiceEvent
