@@ -29,8 +29,9 @@ class HybridVoiceController(
     private val usingLiveEngine = AtomicBoolean(false)
     private val usingWhisperForTurn = AtomicBoolean(false)
     private val stoppedByCaller = AtomicBoolean(false)
+    private val voicePrefs = context.applicationContext.getSharedPreferences("orbit_voice_prefs", Context.MODE_PRIVATE)
     @Volatile
-    private var streamingCooldownUntilMs: Long = 0L
+    private var streamingCooldownUntilMs: Long = voicePrefs.getLong("streaming_cooldown_until_ms", 0L)
 
     val guardedCall get() = context.packageName == "com.praxis.orbit.stt" && inCallMode
     val hasVoiceReference get() = whisperController.hasReference
@@ -155,9 +156,13 @@ class HybridVoiceController(
                     is VoiceEvent.OfflineUnavailable -> {
                         if (stoppedByCaller.get()) return@startListening
                         if (whisperController.isSherpaReady()) {
-                            // Remember broken/silent Android recognizer for 5 minutes so the next
-                            // tap goes straight to direct AudioRecord + Silero VAD + Whisper.
-                            streamingCooldownUntilMs = System.currentTimeMillis() + 5 * 60_000L
+                            // Remember missing offline pack for 24h (or transient error for 5 min) so
+                            // future taps/launches go straight to Whisper without clipping the first words.
+                            val missingPack = event.message.contains("not available for offline", ignoreCase = true)
+                            val cooldownMs = if (missingPack) 24 * 60 * 60_000L else 5 * 60_000L
+                            val untilMs = System.currentTimeMillis() + cooldownMs
+                            streamingCooldownUntilMs = untilMs
+                            voicePrefs.edit().putLong("streaming_cooldown_until_ms", untilMs).apply()
                             usingWhisperForTurn.set(true)
                             OrbitEvalLogger.log(
                                 context,

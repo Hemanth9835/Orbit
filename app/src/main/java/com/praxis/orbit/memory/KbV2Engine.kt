@@ -106,6 +106,12 @@ class KbV2Engine(private val storageFile: File? = null) {
             "would", "could", "should", "can", "you", "your", "my", "me", "about", "into",
             "there", "here", "just", "now", "please", "tell", "show", "find", "check", "give"
         )
+
+        private val GENERIC_RECALL_WORDS = setOf(
+            "did", "does", "done", "return", "returned", "returns", "borrow", "borrowed",
+            "lend", "lent", "give", "gave", "pay", "paid", "still", "open", "pending",
+            "much", "owe", "owes", "between", "month", "week", "today", "yesterday"
+        )
     }
 
     private val entities = ConcurrentHashMap<String, KbEntity>()
@@ -316,7 +322,7 @@ class KbV2Engine(private val storageFile: File? = null) {
     ): String {
         val qTokens = tokenize(query)
         val wantsDone = includeHistory || Regex(
-            """\b(?:done|completed|finished|paid|past|history|earlier|already)\b""",
+            """\b(?:done|completed|finished|paid|settled|past|history|earlier|already|return|returned|returns|borrow|borrowed|lent|lend|hang|hung|visited|met|month|week|was|were|did)\b""",
             RegexOption.IGNORE_CASE
         ).containsMatchIn(query)
 
@@ -356,6 +362,11 @@ class KbV2Engine(private val storageFile: File? = null) {
                 qTokens.any { it.length >= 3 && labelLow.contains(it) }
             }
         }.sortedByDescending { edge ->
+            val labelLow = edge.dstLabel.lowercase(Locale.ROOT)
+            val labelTokens = tokenize(edge.dstLabel)
+            val tokenOverlap = qTokens.count { qt ->
+                qt in labelTokens || (qt.length >= 4 && labelLow.contains(qt))
+            }
             val ageMs = (nowMs - edge.updatedAtMs).coerceAtLeast(0L)
             val recencyBoost = when {
                 ageMs < 2 * 3_600_000L -> 2.0
@@ -365,7 +376,7 @@ class KbV2Engine(private val storageFile: File? = null) {
                 else -> 0.0
             }
             val openBoost = if (edge.status == KbEdgeStatus.OPEN) 0.8 else 0.0
-            edge.weight + recencyBoost + openBoost
+            (tokenOverlap * 3.0) + edge.weight + recencyBoost + openBoost
         }.take(6)
 
         if (scoredEntities.isEmpty() && candidateEdges.isEmpty()) return ""
@@ -375,8 +386,14 @@ class KbV2Engine(private val storageFile: File? = null) {
         val openLoops = mutableListOf<String>()
 
         for (edge in candidateEdges) {
-            val src = entities[edge.srcId]?.canonicalName ?: continue
-            val line = "$src ${edge.rel.name} ${edge.dstLabel}"
+            val ent = entities[edge.srcId] ?: continue
+            val matchedAlias = ent.aliases.firstOrNull { alias ->
+                val aTokens = tokenize(alias)
+                aTokens.isNotEmpty() && aTokens.any { it in qTokens } &&
+                    !alias.equals(ent.canonicalName, ignoreCase = true)
+            }
+            val src = if (matchedAlias != null) "${ent.canonicalName} ($matchedAlias)" else ent.canonicalName
+            val line = "$src: ${edge.dstLabel}"
             if (edge.rel == KbRelType.SCHEDULED_AT || edge.status == KbEdgeStatus.OPEN && edge.rel == KbRelType.EXPIRES_ON) {
                 openLoops += line
             } else {
@@ -393,6 +410,106 @@ class KbV2Engine(private val storageFile: File? = null) {
             sb.append("\n[OPEN] ").append(openLoops.distinct().joinToString("; "))
         }
         return sb.toString().take(MAX_SUBGRAPH_CHARS).trim()
+    }
+
+    /**
+     * Deterministic, zero-hallucination fast-path for high-confidence personal memory recall.
+     * Returns null for action commands, phone/address lookups, or weak matches so SLM/tools handle them.
+     */
+    fun answerDirectly(
+        query: String,
+        nowMs: Long = System.currentTimeMillis()
+    ): String? {
+        val cleaned = query.trim()
+        if (cleaned.length < 8) return null
+        val lower = cleaned.lowercase(Locale.ROOT)
+
+        // Never hijack device actions, phone/contact lookups, or reminders
+        val actionOrLookupRegex = Regex(
+            """\b(?:call|dial|ring|whatsapp|sms|text|message|email|alarm|timer|remind|reminder|cancel|delete|reschedule|schedule|meeting|calendar|note|notes|settings?|wifi|bluetooth|phone\s+number|number|address|contact|contacts|launch|navigate|play|music|song|vault|pdf|screenshot|photo)\b|^\s*open\b""",
+            RegexOption.IGNORE_CASE
+        )
+        if (actionOrLookupRegex.containsMatchIn(lower)) return null
+
+        val isMemoryQuestion = Regex(
+            """\b(?:what|did|where|when|how\s+much|who|do\s+i|have\s+i|is\s+there|still\s+open|open|pending|owe|owes|return|returned|borrow|borrowed|lent|lend|hang\s+out|hung\s+out|study|studied|work|works|working|pay|paid|split|settled|visit|visited)\b""",
+            RegexOption.IGNORE_CASE
+        ).containsMatchIn(lower)
+        if (!isMemoryQuestion) return null
+
+        val qTokens = tokenize(cleaned)
+        if (qTokens.isEmpty()) return null
+
+        val bestEntity = entities.values.map { entity ->
+            val nameTokens = tokenize(entity.canonicalName)
+            val aliasTokens = entity.aliases.flatMap { tokenize(it) }.toSet()
+            val exactOverlap = qTokens.count { it in nameTokens }
+            val aliasOverlap = qTokens.count { it in aliasTokens }
+            val score = (exactOverlap * 3.0) + (aliasOverlap * 2.2)
+            entity to score
+        }.filter { it.second >= 2.2 }
+            .maxByOrNull { it.second }
+            ?.first ?: return null
+
+        val entityTokens = (tokenize(bestEntity.canonicalName) + bestEntity.aliases.flatMap { tokenize(it) }).toSet()
+        val topicTokens = qTokens.filter { it !in entityTokens && it !in GENERIC_RECALL_WORDS }
+
+        val wantsOpenOnly = Regex("""\b(?:still\s+open|pending|owe|owes|unsettled)\b""", RegexOption.IGNORE_CASE)
+            .containsMatchIn(lower)
+        val wantsHangouts = Regex("""\b(?:hang\s+out|hung\s+out|visit|visited|went|places?|been|meet|met)\b""", RegexOption.IGNORE_CASE)
+            .containsMatchIn(lower)
+        val wantsBackground = Regex("""\b(?:study|studied|branch|degree|graduate|graduated|work|works|working|job)\b""", RegexOption.IGNORE_CASE)
+            .containsMatchIn(lower)
+
+        val entityEdges = edges.values.filter { edge ->
+            edge.status != KbEdgeStatus.EXPIRED &&
+                (edge.srcId == bestEntity.id || edge.dstId == bestEntity.id) &&
+                (edge.status == KbEdgeStatus.DONE || edge.validToMs >= nowMs)
+        }
+        if (entityEdges.isEmpty()) return null
+
+        val selected = when {
+            wantsOpenOnly -> entityEdges
+                .filter { e ->
+                    e.status == KbEdgeStatus.OPEN &&
+                        Regex("""\b(?:open|owes|borrowed|lent|pending|due)\b""", RegexOption.IGNORE_CASE)
+                            .containsMatchIn(e.dstLabel)
+                }
+                .sortedByDescending { it.updatedAtMs }
+                .take(3)
+
+            wantsHangouts -> entityEdges
+                .filter { it.rel == KbRelType.VISITED_AT }
+                .sortedByDescending { it.updatedAtMs }
+                .take(4)
+
+            wantsBackground -> entityEdges
+                .filter { e ->
+                    Regex("""\b(?:tech|degree|graduat|college|study|b\.?sc|b\.?e|m\.?tech|working|works|company|engineer|developer|software|job)\b""", RegexOption.IGNORE_CASE)
+                        .containsMatchIn(e.dstLabel)
+                }
+                .sortedByDescending { it.updatedAtMs }
+                .take(2)
+
+            else -> {
+                if (topicTokens.isEmpty()) return null
+                entityEdges.map { edge ->
+                    val labelLow = edge.dstLabel.lowercase(Locale.ROOT)
+                    val labelTokens = tokenize(edge.dstLabel)
+                    val overlap = topicTokens.count { qt ->
+                        qt in labelTokens || (qt.length >= 4 && labelLow.contains(qt))
+                    }
+                    edge to overlap
+                }.filter { it.second >= 1 }
+                    .sortedByDescending { it.second * 10.0 + it.first.weight }
+                    .map { it.first }
+                    .take(2)
+            }
+        }
+
+        if (selected.isEmpty()) return null
+        val summary = selected.joinToString("; ") { it.dstLabel.trim().trimEnd('.') }
+        return "From memory about ${bestEntity.canonicalName}: $summary."
     }
 
     /**
