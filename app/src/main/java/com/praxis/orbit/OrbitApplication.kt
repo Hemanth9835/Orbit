@@ -6,9 +6,11 @@ import android.os.StrictMode
 import com.praxis.orbit.call.OrbitCallScheduler
 import com.praxis.orbit.companion.CounterfactualNightWorker
 import com.praxis.orbit.ingestion.PassiveIngestionWorker
+import com.praxis.orbit.memory.NeuralMiniLmEmbedder
 import com.praxis.orbit.perception.OcrPerceptionService
 import com.praxis.orbit.performance.MemoryPressureMonitor
 import com.praxis.orbit.productivity.ProactiveBriefingScheduler
+import com.praxis.orbit.voice.SherpaNeuralTtsEngine
 import dagger.hilt.android.HiltAndroidApp
 
 /**
@@ -35,15 +37,20 @@ class OrbitApplication : Application() {
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         val criticalTrim = level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
+        val uiHidden = level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN
         val snapshot = MemoryPressureMonitor.capture(this)
-        if (criticalTrim || MemoryPressureMonitor.shouldUnloadIdleModel(snapshot)) {
+        if (criticalTrim || uiHidden || MemoryPressureMonitor.shouldUnloadIdleModel(snapshot)) {
             OcrPerceptionService.closeClients()
+            SherpaNeuralTtsEngine.releaseAllIdle()
+            NeuralMiniLmEmbedder.releaseAllActive()
         }
     }
 
     override fun onLowMemory() {
         super.onLowMemory()
         OcrPerceptionService.closeClients()
+        SherpaNeuralTtsEngine.releaseAllIdle()
+        NeuralMiniLmEmbedder.releaseAllActive()
     }
 
     private fun enableDebugStrictMode() {

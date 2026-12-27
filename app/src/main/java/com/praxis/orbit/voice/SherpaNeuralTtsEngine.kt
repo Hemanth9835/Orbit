@@ -54,6 +54,10 @@ class SherpaNeuralTtsEngine(
     @Volatile
     private var activeStreamSeq: Int = 0
 
+    init {
+        registerInstance(this)
+    }
+
     fun isInitialized(): Boolean = offlineTts != null
 
     fun initializeIfAvailable(): Boolean {
@@ -256,13 +260,21 @@ class SherpaNeuralTtsEngine(
         stopAudioTrackOnly()
     }
 
-    fun release() {
+    /**
+     * Releases native VITS ONNX weights and lexicon set without shutting down the executor,
+     * allowing safe lazy reload if Android TTS later fails.
+     */
+    fun unloadModel() {
         stop()
         synchronized(engineLock) {
             runCatching { offlineTts?.release() }
             offlineTts = null
             lexiconWords = emptySet()
         }
+    }
+
+    fun release() {
+        unloadModel()
         runCatching { executor.shutdownNow() }
     }
 
@@ -333,6 +345,22 @@ class SherpaNeuralTtsEngine(
         )
 
         fun ttsDir(filesDir: File): File = File(filesDir, "sherpa_tts")
+
+        private val activeInstances = java.util.concurrent.CopyOnWriteArrayList<java.lang.ref.WeakReference<SherpaNeuralTtsEngine>>()
+
+        private fun registerInstance(engine: SherpaNeuralTtsEngine) {
+            activeInstances.removeAll { it.get() == null }
+            activeInstances.add(java.lang.ref.WeakReference(engine))
+        }
+
+        fun releaseAllIdle() {
+            activeInstances.forEach { ref ->
+                ref.get()?.let { engine ->
+                    if (engine.isInitialized()) engine.unloadModel()
+                }
+            }
+            activeInstances.removeAll { it.get() == null }
+        }
 
         fun isReady(rootDir: File): Boolean {
             val model = File(rootDir, MODEL_FILE)

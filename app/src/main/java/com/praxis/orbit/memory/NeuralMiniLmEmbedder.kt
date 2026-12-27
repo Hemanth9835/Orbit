@@ -43,6 +43,16 @@ class NeuralMiniLmEmbedder(
     private var detectedSchema: InputSchema = InputSchema.SERVING_INPUTS_MASK_IDS
     private var activeSeqLen: Int = TARGET_SEQ_LEN
 
+    @Volatile
+    private var lastUsedMs: Long = 0L
+
+    @Volatile
+    private var pendingUnloadTask: java.util.concurrent.ScheduledFuture<*>? = null
+
+    init {
+        registerInstance(this)
+    }
+
     fun isReady(): Boolean = isReady(rootDir)
 
     fun initializeIfAvailable(): Boolean {
@@ -78,6 +88,7 @@ class NeuralMiniLmEmbedder(
                 }
                 tokenizer = tok
                 compiledModel = model
+                scheduleIdleUnload()
                 com.praxis.orbit.telemetry.OrbitEvalLogger.log(
                     context,
                     "MINILM_EMBEDDER_READY | model=${MODEL_FILE} | schema=$detectedSchema | seq=$activeSeqLen | dim=$dimensions | v=$modelVersion"
@@ -101,6 +112,7 @@ class NeuralMiniLmEmbedder(
             }
             val model = compiledModel ?: return LocalSemanticEmbedder.embedHeuristicOnly(cleaned)
             val tok = tokenizer ?: return LocalSemanticEmbedder.embedHeuristicOnly(cleaned)
+            scheduleIdleUnload()
 
             return if (detectedSchema == InputSchema.SERVING_INPUTS_MASK_IDS) {
                 runServingNamedEmbed(model, tok, cleaned)
@@ -228,9 +240,31 @@ class NeuralMiniLmEmbedder(
     }
 
     private fun closeLocked() {
+        pendingUnloadTask?.cancel(false)
+        pendingUnloadTask = null
         runCatching { compiledModel?.close() }
         compiledModel = null
         tokenizer = null
+    }
+
+    private fun scheduleIdleUnload() {
+        lastUsedMs = System.currentTimeMillis()
+        pendingUnloadTask?.cancel(false)
+        val self = java.lang.ref.WeakReference(this)
+        pendingUnloadTask = idleScheduler.schedule({
+            val inst = self.get() ?: return@schedule
+            synchronized(inst.lock) {
+                if (inst.compiledModel != null &&
+                    (System.currentTimeMillis() - inst.lastUsedMs) >= IDLE_UNLOAD_MS
+                ) {
+                    inst.closeLocked()
+                    com.praxis.orbit.telemetry.OrbitEvalLogger.log(
+                        inst.context,
+                        "MINILM_EMBEDDER_IDLE_UNLOAD | idleMs=${IDLE_UNLOAD_MS}"
+                    )
+                }
+            }
+        }, IDLE_UNLOAD_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
     }
 
     fun release() {
@@ -240,6 +274,10 @@ class NeuralMiniLmEmbedder(
     companion object {
         const val SIGNATURE_DEFAULT = "serving_default"
         const val TARGET_SEQ_LEN = 64
+        const val IDLE_UNLOAD_MS = 60_000L
+        private val idleScheduler = java.util.concurrent.Executors.newSingleThreadScheduledExecutor { r ->
+            Thread(r, "orbit-minilm-idle").apply { isDaemon = true }
+        }
         const val MODEL_FILE = "all-MiniLM-L6-v2-quant.tflite"
         const val VOCAB_FILE = "vocab.txt"
         const val MODEL_URL =
@@ -248,6 +286,18 @@ class NeuralMiniLmEmbedder(
             "https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/main/vocab.txt"
 
         fun embedderDir(filesDir: File): File = File(filesDir, "orbit_embedder")
+
+        private val activeInstances = java.util.concurrent.CopyOnWriteArrayList<java.lang.ref.WeakReference<NeuralMiniLmEmbedder>>()
+
+        private fun registerInstance(embedder: NeuralMiniLmEmbedder) {
+            activeInstances.removeAll { it.get() == null }
+            activeInstances.add(java.lang.ref.WeakReference(embedder))
+        }
+
+        fun releaseAllActive() {
+            activeInstances.forEach { ref -> ref.get()?.release() }
+            activeInstances.removeAll { it.get() == null }
+        }
 
         fun isReady(rootDir: File): Boolean {
             val model = File(rootDir, MODEL_FILE)
