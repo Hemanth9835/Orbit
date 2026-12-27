@@ -4,6 +4,11 @@ from orbit_stt import candidates, errors, event, memory_sample, report, score, t
 
 
 class SpeechBenchmarkTest(unittest.TestCase):
+    def test_isolated_gallery_routing(self):
+        for kind in ("null", "MEDIA_SEARCH", "DAILY_BRIEFING"):
+            row = event(f"1700000001.100 234 216 D OrbitEval: VOICE_ROUTE | kind={kind} | dryRun=true")
+            self.assertEqual({"tag": "VOICE_ROUTE", "kind": kind, "dryRun": "true"}, row)
+
     def test_word_edits(self):
         self.assertEqual((1, 0, 0), errors("Train at six.", "train at seven"))
         self.assertEqual((0, 1, 0), errors("I am ready", "I ready"))

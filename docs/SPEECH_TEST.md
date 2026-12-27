@@ -59,3 +59,33 @@ In the test package, use `python benchmarks/scripts/orbit_stt.py --test-copy --w
 - `input/SherpaStreamingVoiceController.kt` captures audio and detects speech boundaries for offline Whisper. Inspect `WHISPER_VAD` and `WHISPER_FINAL`.
 - `input/TwoStageEndpointPolicy.kt` applies to the separate live Zipformer path. Its thresholds do not govern Whisper-only capture.
 - `voice/VoiceTranscriptNormalizer.kt` and `execution/InnerCircleContactCorrector.kt` can change a correct result. Compare `VOICE_FIX` with the engine output and check the `surface` field.
+
+## V09 gallery intent checks
+
+Use [the 37 spoken scenarios](../benchmarks/datasets/orbit_voice/v09_scenarios.csv) in VAD18 isolated direct mode. Start a new session with both private flags enabled. Confirm quiet=true and direct=true before speaking. Read the utterance column only. Wait for Listening between lines.
+
+| Expected | What to check |
+|---|---|
+| NONE | No MEDIA_SEARCH classification. Other non-media routes are allowed. |
+| VISUAL | MEDIA_SEARCH for an explicit picture or video request. |
+| OTHER_MEDIA | MEDIA_SEARCH for a file or audio request. No gallery context. |
+
+The phone logs VOICE_ROUTE with dryRun=true. It classifies the transcript without loading photos, opening files or performing actions. Media subtype checks run in MediaIntentTest. For each spoken turn compare the WHISPER_FINAL text with the prompt before judging the route. Record missing transcripts and retries separately.
+
+| Round | Scenario IDs | Purpose |
+|---|---|---|
+| 1 | 01, 02, 03 | Same city in a story, weather question and photo request |
+| 2 | 13, 16, 17, 34 | Negation and a change of mind |
+| 3 | 21, 22, 23, 37 | Similar words and business vs personal search |
+| 4 | 07, 08, 09, 10 | Relative dates with and without media intent |
+| 5 | 25, 27, 28, 33 | Objects, documents, audio and idioms |
+
+Run the remaining rows for extended coverage. For microphone robustness, repeat a matched round with a fan, softer speech or a one-second pause. Change one condition at a time. A silent background trial should yield no accepted transcript or route.
+
+## Restricted conversation and RAM monitoring
+
+VAD19 in the isolated STT package uses the private file `files/restricted_voice_test` on startup. Restart the app after changing that flag. Check for the Restricted conversation screen before testing. Start conversation opens an in-app microphone session. Local chat has no registered tools. Explicit photo queries search the existing on-device index and show up to three eligible thumbnails. There is no gallery launch, external handoff or post-call memory extraction from this path. A zero count can reflect incomplete indexing, filters or inaccessible files.
+
+Run `python benchmarks/scripts/orbit_stt.py --test-copy --watch 1800` with the appropriate adb path and serial. Alongside it run `python benchmarks/scripts/orbit_device_ram.py SESSION_FOLDER ADB_PATH SERIAL`. Create an empty STOP file in the session folder after allowing 15 seconds of idle sampling after hang-up. Run `python benchmarks/scripts/orbit_ram_summary.py SESSION_FOLDER`. Keep raw logs local, as they include transcripts.
+
+Use the resulting ram_summary.csv for build comparisons. App PSS apportions shared pages. RSS counts each resident page in full. Both are in MiB. Device available memory includes reclaimable pages. Samples are not continuous peaks. Turn windows are estimated from audio duration and decode time to the last playback callback. Match model state, device, input, test order and background workload across builds. Report first-session loading separately when possible.

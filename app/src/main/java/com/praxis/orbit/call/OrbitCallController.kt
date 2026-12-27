@@ -53,11 +53,17 @@ class OrbitCallController(
     private val ttsController: TextToSpeechController,
     private val preferencesStore: UserPreferencesStore,
     private val engineProvider: () -> SLMEngine,
+    private val restrictedEngine: com.praxis.orbit.intelligence.LiteRtGpuSLMEngine? = null,
     private val brainRepository: BrainRepository? = null
 ) {
     private val audioManager = OrbitCallAudioManager(context)
     private val speechTest get() = context.packageName == "com.praxis.orbit.stt"
     private var quietTest = false
+    private var directTest = false
+    private val restricted by lazy { RestrictedSession.enabled(context) }
+    private var recentChat = ""
+    private val displayedPhotoIds = mutableSetOf<Long>()
+    private var previousPhotoQuery: String? = null
     private var micEpoch = 0L
     private var lastMicPulse = 0L
     private var recoveryCount = 0
@@ -143,9 +149,21 @@ class OrbitCallController(
         reminderTitle: String? = null,
         reminderTimeLabel: String? = null,
         contactName: String? = null,
-        contactNumber: String? = null
+        contactNumber: String? = null,
+        singleTurn: Boolean = false,
+        initialText: String? = null
     ) {
+        if (singleTurn && !restricted) return
         scope.launch {
+            if (restricted) {
+                if (isCallActive) return@launch
+                resetInternalSession()
+                recentChat = ""
+                _state.value = OrbitCallState(phase = OrbitCallPhase.GREETING,
+                    sessionId = UUID.randomUUID().toString(), isSpeakerOn = true, singleTurn = singleTurn)
+                beginAnsweredCall(ProactiveCallOpener(reason, "Restricted conversation", ""), initialText)
+                return@launch
+            }
             resetInternalSession()
             OrbitCallSessionGuard.markCallActive(reason, reminderTitle ?: contactName)
             val opener = prepareCallContext(reason, reminderTitle, reminderTimeLabel, contactName, contactNumber)
@@ -189,7 +207,7 @@ class OrbitCallController(
         _state.value = OrbitCallState(phase = OrbitCallPhase.IDLE)
     }
 
-    private fun beginAnsweredCall(opener: ProactiveCallOpener) {
+    private fun beginAnsweredCall(opener: ProactiveCallOpener, initialText: String? = null) {
         stopRingtone()
         isCallActive = true
         OrbitCallSessionGuard.markCallActive(opener.reason, opener.callerSubtitle)
@@ -197,6 +215,15 @@ class OrbitCallController(
         audioManager.enterCallAudio(speakerOn = _state.value.isSpeakerOn)
         startDurationTimer()
 
+        if (restricted) {
+            quietTest = true // retain action and post-call write barriers
+            directTest = true
+            recoveryCount = 0
+            OrbitEvalLogger.log(context, "VOICE_TEST_START | restricted=true | tools=false | direct=true | single=${_state.value.singleTurn}")
+            scope.launch(Dispatchers.Default) { runCatching { restrictedEngine?.initialize() } }
+            if (initialText.isNullOrBlank()) beginHandsFreeListening() else restrictedTurn(initialText)
+            return
+        }
         // Fill the existing TTL cache before the first transcript needs contacts.
         scope.launch(Dispatchers.IO) {
             runCatching { com.praxis.orbit.execution.InnerCircleContactCorrector.loadPhoneContactsCached(context) }
@@ -206,8 +233,9 @@ class OrbitCallController(
         }
         recoveryCount = 0
         quietTest = speechTest && java.io.File(context.filesDir, "quiet_voice_test").isFile
+        directTest = quietTest && java.io.File(context.filesDir, "direct_voice_test").isFile
         if (quietTest) {
-            OrbitEvalLogger.log(context, "VOICE_TEST_START | quiet=true")
+            OrbitEvalLogger.log(context, "VOICE_TEST_START | quiet=true | direct=$directTest")
             beginHandsFreeListening()
             return
         }
@@ -285,14 +313,19 @@ class OrbitCallController(
         rearmJob?.cancel()
         ttsController.stop()
         voiceInputController.stopListening()
-        handleUserSpokenTurn(cleaned)
+        if (restricted) restrictedTurn(cleaned) else handleUserSpokenTurn(cleaned)
     }
 
     fun endCall() {
-        if (!isCallActive && _state.value.phase == OrbitCallPhase.IDLE) return
+        if (!isCallActive && _state.value.phase == OrbitCallPhase.IDLE) {
+            if (restricted) _state.value = OrbitCallState()
+            return
+        }
         stopRingtone()
         OrbitCallRingService.stopRinging(context)
         isCallActive = false
+        ++micEpoch
+        recentChat = ""
         OrbitCallSessionGuard.markCallEnded()
         val deferred = OrbitCallSessionGuard.consumeDeferred()
         timerJob?.cancel()
@@ -438,17 +471,20 @@ class OrbitCallController(
             }
         }
 
-        voiceInputController.startListening { event ->
+        val direct = directTest && quietTest && speechTest
+        val listener: (VoiceEvent) -> Unit = startListening@ { event ->
             if (!isCallActive || epoch != micEpoch || _state.value.isMuted) return@startListening
             micPulse()
             when (event) {
                 is VoiceEvent.ListeningStarted -> {
-                    val needsReference = speechTest &&
+                    val needsReference = speechTest && !direct &&
                         (voiceInputController as? com.praxis.orbit.input.HybridVoiceController)?.hasVoiceReference == false
                     _state.update { it.copy(
                         phase = OrbitCallPhase.LISTENING,
                         livePartialTranscript = "",
                         statusHint = when {
+                            restricted -> "Listening"
+                            direct -> "Listening - transcript only"
                             needsReference -> "Say: Please learn my voice for this call"
                             quietTest -> "Listening - voice test"
                             else -> null
@@ -468,7 +504,16 @@ class OrbitCallController(
                 is VoiceEvent.FinalTranscript -> {
                     consecutiveSilenceCount = 0
                     detachSpeechHooks()
-                    if (quietTest) {
+                    if (restricted) {
+                        restrictedTurn(event.text)
+                        return@startListening
+                    }
+                    if (direct || quietTest) {
+                        if (direct) {
+                            // Classify only. Never access the index, retrieve records or launch an app.
+                            val kind = com.praxis.orbit.retrieval.PhoneContextQueryEngine.classifyQuery(event.text)
+                            OrbitEvalLogger.log(context, "VOICE_ROUTE | kind=$kind | dryRun=true")
+                        }
                         _state.update { it.copy(livePartialTranscript = "", currentOrbitLine = event.text,
                             phase = OrbitCallPhase.LISTENING, statusHint = "Captured") }
                         rearmJob = scope.launch { delay(450); beginHandsFreeListening() }
@@ -496,6 +541,11 @@ class OrbitCallController(
 
                 is VoiceEvent.Error -> {
                     detachSpeechHooks()
+                    if (direct && event.message == "direct_uncertain") {
+                        _state.update { it.copy(phase = OrbitCallPhase.LISTENING, livePartialTranscript = "",
+                            currentOrbitLine = "Unclear number or wording. Please repeat.",
+                            statusHint = "Listening - transcript only") }
+                    }
                     if (quietTest || event.message == "voice_gate") {
                         rearmJob = scope.launch { delay(150); beginHandsFreeListening() }
                     } else handleListeningSilenceOrError()
@@ -506,6 +556,64 @@ class OrbitCallController(
                 }
                 is VoiceEvent.Processing -> Unit
             }
+        }
+        if (direct && voiceInputController is com.praxis.orbit.input.HybridVoiceController) {
+            voiceInputController.startTranscriptTest(listener)
+        } else voiceInputController.startListening(listener)
+    }
+
+    private fun restrictedTurn(input: String) {
+        if (!restricted || !isCallActive || !quietTest || !directTest) return
+        val turn = ++micEpoch
+        fun current() = isCallActive && turn == micEpoch
+        rearmJob?.cancel()
+        thinkingJob?.cancel()
+        _state.update { it.copy(phase = OrbitCallPhase.THINKING, restrictedInput = input,
+            livePartialTranscript = "", currentOrbitLine = "", restrictedImages = emptyList(), statusHint = null) }
+        thinkingJob = scope.launch {
+            val request = RestrictedSession.resolveFollowUp(input, previousPhotoQuery)
+            val route = RestrictedSession.route(request)
+            val seen = displayedPhotoIds.toSet()
+            val started = android.os.SystemClock.elapsedRealtime()
+            val result = try {
+                when (route) {
+                    RestrictedRoute.PHOTOS -> withContext(Dispatchers.IO) { RestrictedSession.photos(context, request, seen) }
+                    RestrictedRoute.BLOCKED -> RestrictedReply("Actions are disabled. I can chat or show local photos.")
+                    RestrictedRoute.CHAT -> {
+                        val text = restrictedEngine?.restrictedReply(input, recentChat)
+                        if (text == null) RestrictedReply("The local AI model is unavailable.")
+                        else RestrictedReply(text, generated = true)
+                    }
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                OrbitEvalLogger.logWarn(context, "VOICE_ROUTE_ERROR | type=" + error.javaClass.simpleName)
+                RestrictedReply("I couldn't complete that local request.")
+            }
+            if (!current()) return@launch
+            displayedPhotoIds.addAll(result.shownIds)
+            previousPhotoQuery = request.takeIf { route == RestrictedRoute.PHOTOS }
+            if (result.generated) recentChat = "User: $input\nOrbit: " + result.text
+            OrbitEvalLogger.log(context, "VOICE_ROUTE | kind=$route | tools=false | generated=" + result.generated +
+                " | images=" + result.images.size + " | unique=" + displayedPhotoIds.size + " | ms=" + (android.os.SystemClock.elapsedRealtime() - started))
+            _state.update { it.copy(phase = OrbitCallPhase.ORBIT_SPEAKING, currentOrbitLine = result.text,
+                restrictedImages = result.images) }
+            ttsController.speakWithProsody(text = result.text,
+                onFirstSentenceStart = { if (current()) OrbitEvalLogger.log(context, "VOICE_PLAYBACK | state=start") },
+                onAllDone = {
+                    if (current()) {
+                        OrbitEvalLogger.log(context, "VOICE_PLAYBACK | state=done")
+                        rearmJob = scope.launch {
+                            delay(400)
+                            if (current() && _state.value.singleTurn) {
+                                endCall()
+                                _state.value = OrbitCallState(currentOrbitLine = result.text,
+                                    restrictedImages = result.images)
+                            } else if (current() && !_state.value.isMuted) beginHandsFreeListening()
+                        }
+                    }
+                })
         }
     }
 
@@ -756,6 +864,7 @@ class OrbitCallController(
                     }
                     val photoHitsTask = async(Dispatchers.IO) {
                         runCatching {
+                            if (!com.praxis.orbit.retrieval.PhoneContextQueryEngine.wantsGalleryContext(normalized)) return@runCatching emptyList()
                             val allPhotos = com.praxis.orbit.vault.PhotoMemoryEngine.loadIndex(context)
                             com.praxis.orbit.vault.PhotoMemoryEngine.searchRecords(allPhotos, normalized, limit = 3)
                         }.getOrDefault(emptyList())
@@ -982,6 +1091,8 @@ class OrbitCallController(
         rearmJob?.cancel()
         detachSpeechHooks()
         turns.clear()
+        displayedPhotoIds.clear()
+        previousPhotoQuery = null
         preparedOpener = null
         consecutiveSilenceCount = 0
     }

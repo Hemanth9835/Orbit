@@ -46,6 +46,33 @@ data class PhoneContextOutcome(
  */
 object PhoneContextQueryEngine {
 
+    // Places and dates narrow an explicit media search. They never start one.
+    private val request = Regex("""^(?:hey orbit |orbit )?(?:please )?(?:(?:can|could|would|will) you (?:please )?)?(?:find|show|open|search(?: for)?|grab|fetch|locate|pull up|bring up|look up|display|retrieve|play|let me see)\b|^(?:where (?:is|are) my|where's my|do i have any|i want to see|i'm looking for|can i see)\b""")
+    private val media = Regex("""\b(?:photos?|photographs?|pics?|pictures?|images?|videos?|clips?|audio|sounds?|recordings?|voice notes?|songs?|music|mp[34]|m4a|pdfs?|documents?|docs?|downloads?|zip files?|zips?|receipts?|invoices?|aadhaar|tickets?|files?|screenshots?|gallery|albums?)\b""")
+    private val blocked = Regex("""\b(?:not|never|don't|do not|without|how to)\b""")
+
+    private val otherTarget = Regex("""\b(?:weather|forecast|temperature|directions|traffic|restaurants?|hotels?|price|prices|camera|map)\b""")
+    private val service = Regex("""^(?:frames?|studios?|editors?|editing|tutorials?|shops?|printers?|apps?|sizes?|formats?|storage|prices?)\b""")
+
+    private val revisedRequest = Regex("""\b(?:actually|sorry|instead|i meant|i mean)\s+(?:just\s+)?(?=(?:show|open|find|tell|give|check|what|where|read|play|search|pull|display|look|fetch|bring|can|could|please|weather|directions)\b)""")
+    private val figurative = Regex("""\b(?:big|bigger|whole|full)\s+picture\b(?!\s+of\b)""")
+
+    internal fun isMediaRequest(text: String): Boolean {
+        val normalized = text.lowercase(Locale.ROOT).replace('\u2019', '\'')
+            .replace(Regex("""[,!?]+\s*|\s+"""), " ").trim()
+        // A correction can replace the request, or just refine a place or date.
+        val query = revisedRequest.split(normalized).last()
+        if (!request.containsMatchIn(query) || blocked.containsMatchIn(normalized) ||
+            figurative.containsMatchIn(query)) return false
+        val item = media.find(query) ?: return false
+        val before = query.substring(0, item.range.first)
+        val after = query.substring(item.range.last + 1).trimStart()
+        return !otherTarget.containsMatchIn(before) && !service.containsMatchIn(after)
+    }
+
+    internal fun wantsGalleryContext(text: String): Boolean =
+        isMediaRequest(text) && resolveMediaKind(text) in setOf(PhoneMediaKind.PHOTO, PhoneMediaKind.VIDEO)
+
     fun classifyQuery(utterance: String): PhoneQueryKind? {
         val lower = utterance.trim().lowercase(Locale.ROOT)
         if (lower.isBlank()) return null
@@ -117,20 +144,7 @@ object PhoneContextQueryEngine {
                 lower.contains("transactions") ->
                 PhoneQueryKind.EXPENSES_AND_BILLS
 
-            (lower.contains("years back") || lower.contains("years ago") || lower.contains("year back") ||
-                lower.contains("last winter") || lower.contains("whiteboard") || lower.contains("otp screenshot") ||
-                com.praxis.orbit.vault.OfflineGeoGazetteer.findPlaceInQuery(lower) != null) ||
-                ((lower.startsWith("find ") || lower.startsWith("show ") || lower.startsWith("open ") ||
-                    lower.startsWith("search ") || lower.startsWith("grab ") || lower.startsWith("fetch ") ||
-                    lower.startsWith("locate ") || lower.startsWith("pull up ") || lower.contains("where is my ")) &&
-                    (lower.contains("photo") || lower.contains("pic") || lower.contains("image") ||
-                        lower.contains("video") || lower.contains("clip") || lower.contains("audio") ||
-                        lower.contains("sound") || lower.contains("recording") || lower.contains("voice note") ||
-                        lower.contains("song") || lower.contains("music") || lower.contains("mp3") ||
-                        lower.contains("m4a") || lower.contains("pdf") || lower.contains("document") ||
-                        lower.contains("doc") || lower.contains("download") || lower.contains("zip") ||
-                        lower.contains("receipt") || lower.contains("invoice") || lower.contains("aadhaar") ||
-                        lower.contains("ticket") || lower.contains("file") || lower.contains("screenshot"))) ->
+            isMediaRequest(lower) ->
                 PhoneQueryKind.MEDIA_SEARCH
 
             lower.contains("brief me") ||

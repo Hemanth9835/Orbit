@@ -159,6 +159,7 @@ class OrbitViewModel(
                 ttsController = ttsController,
                 preferencesStore = preferencesStore,
                 engineProvider = { hybridOrchestrator ?: activeEngine },
+                restrictedEngine = liteRtGpuEngine,
                 brainRepository = brainRepository
             )
         } else {
@@ -1367,6 +1368,11 @@ class OrbitViewModel(
         viewModelScope.launch {
             manager.refreshState()
         }
+    }
+
+    fun onRestrictedOrbTurn(text: String? = null) {
+        if (appContext?.let { com.praxis.orbit.call.RestrictedSession.enabled(it) } != true) return
+        callController?.startDirectCall(singleTurn = true, initialText = text)
     }
 
     fun onStartDirectCall(

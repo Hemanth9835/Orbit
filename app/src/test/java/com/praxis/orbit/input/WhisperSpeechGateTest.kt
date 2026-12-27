@@ -151,4 +151,99 @@ class WhisperSpeechGateTest {
         repeat(2) { g.observe(0.006f, null) }
         assertTrue(g.started)
     }
+    @Test fun rejectBreathDescriptionsOnlyInsideLabels() {
+        assertEquals("", WhisperNoiseLabels.strip("(breathing deeply)"))
+        assertEquals("Nearly done.", WhisperNoiseLabels.strip("(breathing heavily) Nearly done."))
+        assertEquals("I am breathing deeply", WhisperNoiseLabels.strip("I am breathing deeply"))
+    }
+
+    @Test fun weakArticleButNotShortReplies() {
+        assertTrue(DirectSpeech.fragment("The.", 9))
+        for (word in listOf("No", "Yes", "Stop", "7", "Nearly done", "The bus"))
+            assertFalse(DirectSpeech.fragment(word, 6))
+    }
+    @Test fun suppressRumbleAndPreserveLiveAudio() {
+        val pcm = FloatArray(36 * 1536) { 0.2f }
+        val out = DirectSpeech.prepare(pcm, 18)
+        assertEquals(27 * 1536, out.size)
+        assertTrue(out.all { it == 0f })
+        assertTrue(pcm.all { it == 0.2f })
+        val speech = DirectSpeech.prepare(FloatArray(16000) { kotlin.math.sin(it * 0.1).toFloat() }, 0)
+        assertTrue(speech.any { it > 0.6f })
+        assertTrue(speech.all { kotlin.math.abs(it) <= 0.98f })
+    }
+    @Test fun numericAgreement() {
+        assertEquals("407", DirectSpeech.sensitive("Bus four zero seven."))
+        assertEquals("407", DirectSpeech.sensitive("Bus 407."))
+        assertNotEquals("407", DirectSpeech.sensitive("1,4,0,7"))
+        assertNotEquals(DirectSpeech.sensitive("six fifteen"), DirectSpeech.sensitive("six fifty"))
+    }
+    @Test fun preserveNegationAndCorrection() {
+        assertNotEquals(DirectSpeech.sensitive("not the report"), DirectSpeech.sensitive("the report"))
+        assertNotEquals(DirectSpeech.sensitive("Thursday, sorry, Tuesday"), DirectSpeech.sensitive("Thursday"))
+        assertEquals("", DirectSpeech.sensitive("The garden looks peaceful today."))
+    }
+    @Test fun preferSupportedNameOnlyWithStableContext() {
+        val good = "I ran into Shreya near the metro"
+        val bad = "I ran into Straya near the metro"
+        assertTrue(DirectReview.review(bad))
+        assertEquals(good, DirectReview.choose(bad, good))
+        assertEquals(bad, DirectReview.choose(bad, "I saw Shreya at the cinema"))
+        assertEquals(good, DirectReview.choose(good, bad))
+    }
+    @Test fun preservePronounsAndRestoreDroppedSubject() {
+        val full = "Arjun shared his notes with Vaishnavi"
+        assertEquals(full, DirectReview.choose("shared his notes with Vaishnavi", full))
+        assertEquals("I met Nehaa yesterday", DirectReview.choose("I met Nehaa yesterday", "I met Neha yesterday"))
+        val pronoun = "He shared his notes with Vaishnavi"
+        assertEquals(pronoun, DirectReview.choose(pronoun, full))
+        assertEquals("I met Mira yesterday", DirectReview.choose("I met Mira yesterday", "I met Meera yesterday"))
+    }
+    @Test fun rejectAgreementOnSuspiciousNumbers() {
+        for (s in listOf("Go 8", "Platform for, actually platform 6", "My code is", "1,4,0,7")) {
+            assertTrue(DirectReview.review(s))
+            assertNull(DirectReview.choose(s, s))
+        }
+    }
+    @Test fun allowEquivalentAndRejectDifferentNumbers() {
+        assertEquals("Room 208", DirectReview.choose("Room 208", "Room two zero eight"))
+        assertNull(DirectReview.choose("Room 208", "Room 28"))
+        assertNull(DirectReview.choose("Room 208", "208"))
+        assertNull(DirectReview.choose("Cost 3.50", "Cost 350"))
+        assertEquals("I waited for you", DirectReview.choose("I waited for you", "I waited for you"))
+    }
+    @Test fun retainCorrectionAndNegation() {
+        assertNull(DirectReview.choose("We need 15, not 50", "We need 15, 50"))
+        assertNull(DirectReview.choose("I meant Monday", "Monday"))
+        assertNull(DirectReview.choose("I didn’t go", "I did go"))
+        assertFalse(DirectReview.review("The sun is shining."))
+    }
+    @Test fun distinguishRejectionReasons() {
+        assertEquals("same_words", DirectReview.compare("I met Kavya", "I met Kavya.").reason)
+        assertEquals("value_agreement", DirectReview.compare("Bus 407", "Bus four zero seven").reason)
+        assertEquals("value_conflict", DirectReview.compare("Bus 407", "Bus 47").reason)
+        assertEquals("no_single_name", DirectReview.compare("I met Shreya", "I met a friend").reason)
+    }
+    @Test fun recognizeNameAfterAnExtraArticle() {
+        val good = "I spoke with Vaishnavi"
+        assertEquals(good, DirectReview.choose("I spoke with the Vaishnam", good))
+        assertEquals("name_match", DirectReview.compare("Meet with Straya", "Meet with Shreya").reason)
+    }
+    @Test fun retryOnlyNameContexts() {
+        assertTrue(DirectReview.retryName("I ran it to Strayer near the metro"))
+        assertFalse(DirectReview.retryName("Kavya and Nikhil met today"))
+        assertFalse(DirectReview.retryName("I met him at 7"))
+        assertFalse(DirectReview.retryName("I shared my room number"))
+    }
+    @Test fun slowerClipPreservesSourceAndBounds() {
+        val pcm = floatArrayOf(0f, 1f, -1f, 0f, 0.8f, 0f, -1f, 0f, 1f, 0f, 0f, 0f, 0f)
+        val slow = DirectReview.slower(pcm)
+        assertTrue(slow.size > pcm.size)
+        assertTrue(slow.all { it in -1f..1f })
+        assertEquals(1f, pcm[1], 0f)
+    }
+    @Test fun doNotReplaceKnownNameOrPronoun() {
+        assertEquals("protected_word", DirectReview.compare("I met Aditi today", "I met Arjun today").reason)
+        assertEquals("protected_word", DirectReview.compare("I saw him today", "I saw Kiran today").reason)
+    }
 }

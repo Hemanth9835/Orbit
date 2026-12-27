@@ -1,0 +1,38 @@
+id,scenario,expected,utterance
+01,Travel story,NONE,Rahul and Priya went to Bengaluru.
+02,Weather,NONE,What is the weather in Bengaluru?
+03,Photo search,VISUAL,Show me photos from Bengaluru.
+04,Directions,NONE,Show me the way to the station in Pune.
+05,Photo mention,NONE,I took some photos at the station in Pune.
+06,Polite request,VISUAL,Could you please find my photos from Pune?
+07,Past event,NONE,We moved to Jaipur last winter.
+08,Time filter,VISUAL,Find my videos from Jaipur last winter.
+09,Relative time,NONE,I joined the team two years ago.
+10,Relative time search,VISUAL,Show pictures from two years ago.
+11,Whiteboard mention,NONE,The whiteboard is in the meeting room.
+12,Whiteboard search,VISUAL,Pull up yesterday’s whiteboard photo.
+13,Negation,NONE,Please do not show me the Goa pictures.
+14,Contraction,NONE,Don’t open the gallery.
+15,Cancel request,NONE,"Show the photos from Goa, actually never mind."
+16,Change intent,NONE,"Show my Delhi photos, actually just tell me the weather."
+17,Place correction,VISUAL,"Show pictures from Mysuru, sorry I meant Mangaluru."
+18,Reported speech,NONE,"Ananya said, show me the wedding pictures."
+19,Fragment,NONE,Bengaluru photos.
+20,Incomplete request,NONE,Show me Bengaluru.
+21,Similar sounding word,NONE,Find a picnic spot in Hyderabad.
+22,Substring,NONE,Find a doctor in Chennai.
+23,Local business,NONE,Find a photo studio in Kochi.
+24,Advice,NONE,Show me how to take better photos.
+25,Unrelated object,NONE,Find a picture frame for my desk.
+26,App search,NONE,Find a photo editing app.
+27,File search,OTHER_MEDIA,Open my flight ticket PDF.
+28,Audio search,OTHER_MEDIA,Find my voice recording from Mumbai.
+29,Photo of a subject,VISUAL,Show my photos of the hotel in Mumbai.
+30,Album,VISUAL,Open my wedding album.
+31,Reversed request,VISUAL,Where are my screenshots from yesterday?
+32,Quoted instruction,NONE,What does open my gallery mean?
+33,False friend,NONE,Show me the big picture for our project.
+34,Self correction to media,VISUAL,"Find the station, actually show my photos from the station."
+35,Location phrase,NONE,Indiranagar is busy on weekends.
+36,Search with alias,VISUAL,Show my photos from Indiranagar.
+37,Matched location,VISUAL,Show my photos from Kochi.

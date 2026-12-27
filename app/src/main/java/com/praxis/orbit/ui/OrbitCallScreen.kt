@@ -272,12 +272,19 @@ private fun ActiveHandsFreeCallContent(
                 onClick = onInterruptAndListen
             )
 
-            Spacer(modifier = Modifier.height(34.dp))
+            ReadOnlyPreviews(callState.restrictedImages)
+            Spacer(modifier = Modifier.height(if (callState.restrictedImages.isEmpty()) 34.dp else 10.dp))
 
             val streaming = callState.onReplyDrawn != null && callState.currentOrbitLine.isNotBlank() &&
                 callState.phase in listOf(OrbitCallPhase.THINKING, OrbitCallPhase.ORBIT_SPEAKING)
             val latestSubtitle = when {
                 streaming -> callState.currentOrbitLine
+                callState.restrictedInput.isNotBlank() && callState.showCaptions ->
+                    listOf(callState.restrictedInput, callState.currentOrbitLine).filter { it.isNotBlank() }.joinToString("\n")
+                callState.restrictedInput.isNotBlank() -> callState.currentOrbitLine
+                callState.phase == OrbitCallPhase.LISTENING &&
+                    callState.statusHint in listOf("Listening - transcript only", "Captured") ->
+                    callState.currentOrbitLine
                 callState.phase == OrbitCallPhase.LISTENING && callState.statusHint == "Listening - voice test" ->
                     callState.currentOrbitLine.ifBlank { "Voice ready" }
                 callState.livePartialTranscript.isNotBlank() -> callState.livePartialTranscript

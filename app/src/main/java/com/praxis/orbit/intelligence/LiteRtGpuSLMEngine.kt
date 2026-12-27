@@ -332,6 +332,28 @@ class LiteRtGpuSLMEngine(
         }
     }
 
+    // Fresh local conversation, no toolbox, no saved history and no action parser.
+    internal suspend fun restrictedReply(input: String, recent: String): String? = mutex.withLock {
+        if (!initializeLocked()) return@withLock null
+        val local = engine ?: return@withLock null
+        withContext(Dispatchers.IO) {
+            conversation?.close()
+            conversation = null
+            hasActiveTools = false
+            val chat = local.createConversation(ConversationConfig(
+                systemInstruction = Contents.of("You are Orbit in a read-only voice test. Reply in English in one or two brief natural sentences. No tools, live data or actions. Never claim to perform an action or access private data. If asked to act, say actions are disabled."),
+                samplerConfig = SamplerConfig(topK = 1, topP = 0.95, temperature = 0.0),
+                automaticToolCalling = false
+            ))
+            try {
+                chat.sendMessage(Message.of(recent.takeLast(800) + "\nUser: " + input.take(600)), emptyMap())
+                    .toString().trim().take(420).ifBlank { null }
+            } finally {
+                chat.close()
+            }
+        }
+    }
+
     suspend fun resetConversationSession() = mutex.withLock {
         withContext(Dispatchers.IO) {
             recreateConversationLocked("", profile = ConversationProfile.CHAT_NO_TOOLS)

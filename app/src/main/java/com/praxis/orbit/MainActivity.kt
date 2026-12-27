@@ -80,7 +80,10 @@ class MainActivity : FragmentActivity() {
     private var pendingContactName by mutableStateOf<String?>(null)
     private var pendingContactNumber by mutableStateOf<String?>(null)
 
+    private val restrictedVoice by lazy { com.praxis.orbit.call.RestrictedSession.enabled(this) }
+
     private fun handleIncomingIntent(incoming: Intent?) {
+        if (restrictedVoice) return
         if (incoming == null) return
         val callReasonName = incoming.getStringExtra(OrbitIncomingCallReceiver.EXTRA_CALL_REASON)
         if (!callReasonName.isNullOrBlank()) {
@@ -121,7 +124,11 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Wake & display over lock screen when an Orbit reminder/check-in call arrives!
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+        if (restrictedVoice) {
+            // Never display private previews over the device lock screen.
+            window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED)
+            if (Build.VERSION.SDK_INT >= 27) setShowWhenLocked(false)
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             setShowWhenLocked(true)
             setTurnScreenOn(true)
         } else {
@@ -146,7 +153,10 @@ class MainActivity : FragmentActivity() {
                     val processLifecycle = ProcessLifecycleOwner.get().lifecycle
                     val observer = LifecycleEventObserver { _, event ->
                         when (event) {
-                            Lifecycle.Event.ON_STOP -> orbitViewModel.onAppBackgrounded()
+                            Lifecycle.Event.ON_STOP -> {
+                                if (restrictedVoice) orbitViewModel.onEndCall()
+                                orbitViewModel.onAppBackgrounded()
+                            }
                             Lifecycle.Event.ON_START -> orbitViewModel.onAppForegrounded()
                             else -> Unit
                         }
@@ -254,7 +264,7 @@ class MainActivity : FragmentActivity() {
                 }
 
                 LaunchedEffect(uiState.isVaultLocked) {
-                    if (!uiState.isVaultLocked) {
+                    if (!restrictedVoice && !uiState.isVaultLocked) {
                         val prefs = getSharedPreferences("orbit_runtime_perm_prefs", MODE_PRIVATE)
                         if (!prefs.getBoolean("prompted_v1", false)) {
                             val requested = buildList {
@@ -333,6 +343,30 @@ class MainActivity : FragmentActivity() {
                             micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                         }
                     }
+                }
+
+                if (restrictedVoice && !uiState.isVaultLocked) {
+                    androidx.activity.compose.BackHandler(enabled = callState.phase != com.praxis.orbit.call.OrbitCallPhase.IDLE) {
+                        orbitViewModel.onEndCall()
+                    }
+                    DisposableEffect(callState.sessionId) {
+                        if (callState.sessionId.isNotEmpty()) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                        onDispose { window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+                    }
+                    com.praxis.orbit.ui.RestrictedVoiceScreen(callState,
+                        start = { launchCallWithMicCheck(CallTriggerReason.MANUAL_USER_CALL, false) },
+                        end = orbitViewModel::onEndCall,
+                        interrupt = orbitViewModel::onInterruptAndListen,
+                        quick = { text ->
+                            if (text != null || permissionManager.isMicrophonePermissionGranted()) {
+                                orbitViewModel.onRestrictedOrbTurn(text)
+                            } else micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        },
+                        mute = orbitViewModel::onToggleCallMute,
+                        speaker = orbitViewModel::onToggleCallSpeaker,
+                        captions = orbitViewModel::onToggleCallCaptions,
+                        submit = orbitViewModel::onSubmitTypedCallTurn)
+                    return@OrbitTheme
                 }
 
                 LaunchedEffect(pendingIncomingCallReason, uiState.isVaultLocked) {

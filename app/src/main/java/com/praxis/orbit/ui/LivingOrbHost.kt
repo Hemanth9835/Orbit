@@ -544,6 +544,7 @@ fun LivingOrbHost(
                 appendLine(kbSubGraph)
             }
             val photoHits = runCatching {
+                if (!com.praxis.orbit.retrieval.PhoneContextQueryEngine.wantsGalleryContext(currentQuery)) return@runCatching emptyList()
                 val allPhotos = com.praxis.orbit.vault.PhotoMemoryEngine.loadIndex(context)
                 com.praxis.orbit.vault.PhotoMemoryEngine.searchRecords(allPhotos, currentQuery, limit = 3)
             }.getOrDefault(emptyList())

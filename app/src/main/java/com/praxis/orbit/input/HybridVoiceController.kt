@@ -86,6 +86,14 @@ class HybridVoiceController(
         liveEngine.stopSession()
     }
 
+    internal fun startTranscriptTest(onEvent: (VoiceEvent) -> Unit) {
+        if (!guardedCall) return onEvent(VoiceEvent.Stopped)
+        stoppedByCaller.set(false)
+        usingLiveEngine.set(false)
+        usingWhisperForTurn.set(true)
+        whisperController.startTranscriptTest(onEvent)
+    }
+
     override fun startListening(onEvent: (VoiceEvent) -> Unit) {
         stoppedByCaller.set(false)
         if (guardedCall) {

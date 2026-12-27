@@ -58,6 +58,7 @@ class SherpaStreamingVoiceController(
 
     private val speaker = CallSpeaker(context.applicationContext)
     val hasReference get() = speaker.ready
+    internal fun startTranscriptTest(onEvent: (VoiceEvent) -> Unit) = capture(onEvent, null, true, true)
     fun startGuardedCall(onEvent: (VoiceEvent) -> Unit) = capture(onEvent, null, true)
     fun pauseGuardedCall() = cancelActiveRecording()
     fun endGuardedCall() {
@@ -201,7 +202,7 @@ class SherpaStreamingVoiceController(
 
     override fun startListening(onEvent: (VoiceEvent) -> Unit) = capture(onEvent, null)
 
-    private fun capture(onEvent: (VoiceEvent) -> Unit, retrySource: Int?, guarded: Boolean = false) {
+    private fun capture(onEvent: (VoiceEvent) -> Unit, retrySource: Int?, guarded: Boolean = false, direct: Boolean = false) {
         val requestedAt = android.os.SystemClock.elapsedRealtime()
         val hasMic = ContextCompat.checkSelfPermission(
             context,
@@ -439,7 +440,7 @@ class SherpaStreamingVoiceController(
                     if (retrySource == null && usedSource != MediaRecorder.AudioSource.MIC) {
                         val next = if (usedSource == MediaRecorder.AudioSource.VOICE_COMMUNICATION)
                             MediaRecorder.AudioSource.VOICE_RECOGNITION else MediaRecorder.AudioSource.MIC
-                        capture(onEvent, next, guarded)
+                        capture(onEvent, next, guarded, direct)
                     } else {
                         onEvent(VoiceEvent.Error("No microphone signal. Check the microphone and try again."))
                     }
@@ -450,7 +451,7 @@ class SherpaStreamingVoiceController(
             val shouldDecode = (gate.started || (stopReason == "manual_stop" && capturedChunks.size >= 4 && maxObservedRms >= 0.0006f)) && capturedChunks.isNotEmpty()
             if (!shouldDecode) {
                 if (stopReason == "no_speech_timeout") {
-                    mainHandler.post { onEvent(VoiceEvent.Error("Didn't hear any speech — tap the orb and speak clearly.")) }
+                    mainHandler.post { onEvent(VoiceEvent.Error("Didn't hear any speech â€” tap the orb and speak clearly.")) }
                 } else {
                     mainHandler.post { onEvent(VoiceEvent.Stopped) }
                 }
@@ -473,6 +474,7 @@ class SherpaStreamingVoiceController(
                 offset += c.size
             }
 
+            val filtered = if (direct) DirectSpeech.prepare(merged, gate.quietBlocks) else null
             // Normalize quiet smartphone mic capture up to ~0.45 peak so Whisper decodes accurately
             if (absMax in 0.0006f..0.30f) {
                 val gain = (0.45f / absMax).coerceAtMost(30.0f)
@@ -484,19 +486,38 @@ class SherpaStreamingVoiceController(
             val padding = if (whisperMode) gate.decoderPaddingSamples(sampleRate) else 0
             val decoderInput = if (padding == 0) merged else merged.copyOf(totalSamples + padding)
             try {
-                val rawText = synchronized(nativeLock) {
-                    if (sessionSeq.get() != mySessionId || recognizer !== rec) return@launch
+                fun decodeClip(samples: FloatArray): String? = synchronized(nativeLock) {
+                    if (sessionSeq.get() != mySessionId || recognizer !== rec) return@synchronized null
                     val stream = rec.createStream()
                     try {
-                        stream.acceptWaveform(decoderInput, sampleRate)
+                        stream.acceptWaveform(samples, sampleRate)
                         rec.decode(stream)
-                        rec.getResult(stream).text.trim()
+                        cleanWhisperArtifacts(rec.getResult(stream).text.trim())
+                            .takeIf { it.any(Char::isLetterOrDigit) }.orEmpty()
                     } finally {
                         stream.release()
                     }
                 }
+                val primary = decodeClip(filtered ?: decoderInput) ?: return@launch
+                val review = direct && DirectReview.review(primary)
+                var reason = "skipped"
+                var slowReason = "skipped"
+                val selection = if (review) {
+                    val alternate = decodeClip(decoderInput) ?: return@launch
+                    val result = DirectReview.compare(primary, alternate)
+                    reason = result.reason
+                    if (result.text == primary && filtered != null && filtered.size <= sampleRate * 12 &&
+                        DirectReview.retryName(primary) && sessionSeq.get() == mySessionId) {
+                        val slow = decodeClip(DirectReview.slower(filtered)) ?: return@launch
+                        val extra = DirectReview.compare(primary, slow)
+                        slowReason = extra.reason
+                        // A name retry cannot introduce numbers or override the numeric check.
+                        extra.text ?: primary
+                    } else result.text
+                } else primary
+                val disagreement = selection == null
+                val cleaned = selection ?: primary
                 if (sessionSeq.get() != mySessionId) return@launch
-                val cleaned = cleanWhisperArtifacts(rawText).takeIf { it.any(Char::isLetterOrDigit) }.orEmpty()
                 val decodeMs = (System.nanoTime() - decodeStartNs) / 1_000_000L
                 if (guarded) {
                     // Remove pre-roll and most trailing silence from the voice sample only.
@@ -507,6 +528,10 @@ class SherpaStreamingVoiceController(
                     val decision = when {
                         cleaned.isBlank() -> "noise" to -1.0
                         !isActive || sessionSeq.get() != mySessionId -> return@launch
+                        direct && neuralHits < 4 -> "too_short" to -1.0
+                        direct && DirectSpeech.fragment(cleaned, neuralHits) -> "fragment" to -1.0
+                        direct && disagreement -> "uncertain" to -1.0
+                        direct -> "accepted" to -1.0
                         else -> runCatching {
                             speaker.verify(merged.copyOfRange(first, last), cleaned, neuralHits)
                         }.getOrElse {
@@ -516,11 +541,12 @@ class SherpaStreamingVoiceController(
                         }
                     }
                     com.praxis.orbit.telemetry.OrbitEvalLogger.log(context,
-                        "VOICE_GATE | decision=${decision.first} | score=${decision.second} | hits=$neuralHits | decodeMs=$decodeMs")
+                        "VOICE_GATE | decision=${decision.first} | reviewReason=$reason | slowReason=$slowReason | reviewed=$review | alternate=${cleaned != primary} | score=${decision.second} | hits=$neuralHits | decodeMs=$decodeMs")
                     if (decision.first != "accepted") {
                         mainHandler.post {
                             if (sessionSeq.get() == mySessionId) {
                                 if (decision.first == "unavailable") onEvent(VoiceEvent.OfflineUnavailable("Voice check unavailable"))
+                                else if (decision.first == "uncertain") onEvent(VoiceEvent.Error("direct_uncertain"))
                                 else onEvent(VoiceEvent.Error("voice_gate"))
                             }
                         }

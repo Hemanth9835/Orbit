@@ -31,7 +31,7 @@ android {
         if (providers.gradleProperty("orbitSpeechTest").orNull == "true") {
             getByName("debug") {
                 applicationIdSuffix = ".stt"
-                versionNameSuffix = "-stt-vad11"
+            versionNameSuffix = "-stt-vad21"
             }
         }
         release {

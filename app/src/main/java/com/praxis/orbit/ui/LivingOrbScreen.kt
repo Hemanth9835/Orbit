@@ -196,6 +196,7 @@ data class LivingOrbUiState(
     val recentTurns: List<Pair<String, String>> = emptyList(),
     val isDeepBrainReady: Boolean = true,
     val brainSyncPct: Int? = null,
+    val restrictedPreviews: List<android.graphics.Bitmap> = emptyList(),
     val brainSyncStatus: String? = null
 )
 
@@ -239,6 +240,7 @@ fun LivingOrbScreen(
     onMomentSayTime: (LivingMoment) -> Unit = {},
     onSnapPhoto: () -> Unit = onOpenPlusSheet,
     onOpenSignalsSheet: () -> Unit = onOpenProofSheet,
+    lowPowerAnimation: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val p = LocalOrbitPalette.current
@@ -283,7 +285,7 @@ fun LivingOrbScreen(
         ),
         label = "breathe"
     )
-    val arcRotation by infinite.animateFloat(
+    val animatedArcRotation by infinite.animateFloat(
         initialValue = 0f,
         targetValue = 360f,
         animationSpec = infiniteRepeatable(
@@ -292,6 +294,9 @@ fun LivingOrbScreen(
         ),
         label = "drift"
     )
+    // Keep the original orb geometry and colors while avoiding a full-time
+    // rotation/recomposition loop in restricted conversational mode.
+    val arcRotation = if (lowPowerAnimation && isCalm && !state.isListening) 0f else animatedArcRotation
 
     val orbScale by animateFloatAsState(
         targetValue = when {
@@ -450,6 +455,7 @@ fun LivingOrbScreen(
                         )
                     }
                     state.whisper.isNotBlank() -> {
+                        ReadOnlyPreviews(state.restrictedPreviews)
                         Text(
                             text = state.whisper,
                             color = p.text,
