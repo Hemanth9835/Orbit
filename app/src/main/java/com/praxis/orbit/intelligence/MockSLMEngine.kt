@@ -37,7 +37,13 @@ class MockSLMEngine : SLMEngine {
         }
 
         val clauses = splitClauses(normalized)
-        val tasks = clauses.mapNotNull { parseClause(it) }
+        var tasks = clauses.mapNotNull { parseClause(it) }
+
+        // Filter out non-task instruction clauses like "Arrange them into morning afternoon and evening"
+        tasks = tasks.filterNot { task ->
+            val lower = task.title.lowercase()
+            lower.startsWith("arrange") || lower.startsWith("organize") || lower.contains("morning afternoon")
+        }
 
         if (tasks.isEmpty()) {
             return TaskResponse(
@@ -48,6 +54,22 @@ class MockSLMEngine : SLMEngine {
                 requiresApproval = true,
                 rawInput = normalized
             )
+        }
+
+        val hasTomorrow = normalized.contains("tomorrow", ignoreCase = true)
+        val hasScheduleArrangement = normalized.contains("morning", ignoreCase = true) &&
+            normalized.contains("afternoon", ignoreCase = true) &&
+            normalized.contains("evening", ignoreCase = true)
+
+        if (hasScheduleArrangement && tasks.size >= 3) {
+            val defaultTimes = listOf("09:00", "14:00", "18:00")
+            tasks = tasks.mapIndexed { idx, task ->
+                task.copy(
+                    rawDateText = task.rawDateText ?: if (hasTomorrow) "tomorrow" else null,
+                    startTime = task.startTime ?: defaultTimes.getOrElse(idx) { "09:00" },
+                    actionType = TaskActionType.CALENDAR_EVENT
+                )
+            }
         }
 
         val missing = collectMissingInfo(tasks)
@@ -66,6 +88,34 @@ class MockSLMEngine : SLMEngine {
             requiresApproval = true,
             rawInput = normalized
         )
+    }
+
+    override suspend fun converse(
+        userInput: String,
+        memoryContext: String,
+        conversationHistory: String
+    ): String {
+        val lower = userInput.trim().lowercase(Locale.ROOT)
+        
+        // Immediate conversation recall logic (e.g. "repeat all three activities in the same order")
+        val isRepeatRequest = lower.contains("repeat") || lower.contains("remember these") || lower.contains("what were the") || lower.contains("recall")
+        if (isRepeatRequest) {
+            val fullText = "$conversationHistory\n$userInput"
+            val rememberMatch = Regex("""remember\s+(?:these\s+)?(?:\d+\s+)?(?:activities|items|tasks)?:?\s*([^.\n]+)""", RegexOption.IGNORE_CASE).find(fullText)
+            if (rememberMatch != null) {
+                val listText = rememberMatch.groupValues[1]
+                val items = listText.split(Regex("""\s*,\s*|\s+and\s+""", RegexOption.IGNORE_CASE)).map { it.trim() }.filter { it.isNotBlank() }
+                if (items.isNotEmpty()) {
+                    return "Here are the activities in the same order: ${items.joinToString(", ")}."
+                }
+            }
+        }
+
+        if (memoryContext.isNotBlank()) {
+            return "Here is what I found in your private vault: $memoryContext"
+        }
+
+        return "I'm here and ready. Tell me what to schedule or ask me anything!"
     }
 
     override fun release() {

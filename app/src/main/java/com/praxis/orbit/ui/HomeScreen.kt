@@ -30,10 +30,19 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -127,6 +136,11 @@ private val OrbitCoral = Color(0xFFFB7185)
 private val OrbitCoralDim = Color(0x26FB7185)
 private val OrbitAmber = Color(0xFFFBBF24)
 private val OrbitAmberDim = Color(0x24FBBF24)
+
+private data class NavDestination(
+    val title: String,
+    val icon: androidx.compose.ui.graphics.vector.ImageVector
+)
 
 @Composable
 fun HomeScreen(
@@ -461,11 +475,11 @@ fun HomeScreen(
     }
 
     val navItems = listOf(
-        "✨" to "Assistant",
-        "🧠" to "Memory",
-        "📅" to "Overview",
-        "✅" to "Tasks",
-        "🔒" to "Profile"
+        NavDestination("Assistant", Icons.Default.Call),
+        NavDestination("Memory", Icons.Default.Lock),
+        NavDestination("Overview", Icons.Default.Info),
+        NavDestination("Tasks", Icons.Default.Check),
+        NavDestination("Profile", Icons.Default.Person)
     )
 
     Scaffold(
@@ -506,16 +520,22 @@ fun HomeScreen(
                                     onCallOrbitClick()
                                 }
                         ) {
-                            Text(
-                                text = "📞 Call",
-                                color = OrbitMint,
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Default.Call, contentDescription = null, tint = OrbitMint, modifier = Modifier.size(13.dp))
+                                Text(
+                                    text = "Call",
+                                    color = OrbitMint,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
                         }
                         TopPillChip(
-                            label = "✨ AI Setup",
+                            label = "AI Setup",
                             onClick = onOpenModelInfo
                         )
                     }
@@ -544,7 +564,7 @@ fun HomeScreen(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    navItems.forEachIndexed { index, (emoji, title) ->
+                    navItems.forEachIndexed { index, item ->
                         val isSelected = selectedTab == index
                         Column(
                             modifier = Modifier
@@ -559,9 +579,15 @@ fun HomeScreen(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center
                         ) {
-                            Text(text = emoji, fontSize = 16.sp)
+                            Icon(
+                                imageVector = item.icon,
+                                contentDescription = item.title,
+                                tint = if (isSelected) OrbitMint else OrbitMuted,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
                             Text(
-                                text = title,
+                                text = item.title,
                                 fontSize = 11.sp,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                 color = if (isSelected) OrbitMint else OrbitMuted
@@ -769,7 +795,7 @@ private fun AskTabSection(
             )
         }
 
-        // Prominent Circular Microphone Button Hero
+        // Prominent Circular Voice Interaction Hero
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -782,25 +808,45 @@ private fun AskTabSection(
                     .clickable(onClick = if (isListening) onStopVoiceClick else onVoiceButtonClick),
                 contentAlignment = Alignment.Center
             ) {
-                Text(
-                    text = if (isListening) "■" else "🎙️",
-                    fontSize = 36.sp,
-                    color = if (isListening) Color.White else OrbitMintDark
-                )
+                if (state.isUnderstanding) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(36.dp),
+                        color = OrbitMintDark,
+                        strokeWidth = 3.dp
+                    )
+                } else {
+                    Icon(
+                        imageVector = if (isListening) Icons.Default.Close else Icons.Default.Call,
+                        contentDescription = "Voice Interaction",
+                        tint = if (isListening) Color.White else OrbitMintDark,
+                        modifier = Modifier.size(36.dp)
+                    )
+                }
             }
 
             Text(
                 text = when {
                     isListening -> "Listening... speak now"
                     state.isUnderstanding -> "Understanding..."
+                    !state.processingMessage.isNullOrBlank() -> state.processingMessage
                     preview.isNotBlank() -> "\"$preview\""
-                    else -> "Tap to speak your command"
+                    else -> "Tap to speak with Orbit"
                 },
                 color = if (isListening) OrbitMint else OrbitMuted,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Medium,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center
             )
+
+            state.processingMessage?.let { msg ->
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = OrbitMintDim,
+                    border = BorderStroke(1.dp, OrbitMint.copy(alpha = 0.5f))
+                ) {
+                    Text(msg, color = OrbitMint, fontSize = 12.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+                }
+            }
 
             attachmentStatus?.let { msg ->
                 Surface(
@@ -856,7 +902,12 @@ private fun AskTabSection(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text(text = "🌱", fontSize = 28.sp)
+                        Icon(
+                            imageVector = Icons.Default.Info,
+                            contentDescription = null,
+                            tint = OrbitMuted,
+                            modifier = Modifier.size(36.dp)
+                        )
                         Text(
                             text = "No tasks or reminders yet",
                             color = OrbitText,

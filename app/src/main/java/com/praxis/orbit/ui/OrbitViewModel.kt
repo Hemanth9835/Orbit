@@ -28,6 +28,11 @@ import com.praxis.orbit.personalization.UserPreferencesStore
 import com.praxis.orbit.productivity.TaskReminderScheduler
 import com.praxis.orbit.repository.BrainRepository
 import com.praxis.orbit.security.VaultSecurityManager
+import com.praxis.orbit.intelligence.ProcessingMessageResolver
+import com.praxis.orbit.intelligence.ProcessingState
+import com.praxis.orbit.intelligence.ProcessingStateManager
+import com.praxis.orbit.voice.BackchannelDecision
+import com.praxis.orbit.voice.BackchannelManager
 import com.praxis.orbit.voice.TextToSpeechController
 import com.praxis.orbit.voice.VoiceTranscriptNormalizer
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -112,6 +117,8 @@ class OrbitViewModel(
     private var activeEngine: SLMEngine = slmEngine
     private val dialogueFrameManager = DialogueFrameManager()
     private val contextManager = ContextManager()
+    val processingStateManager = ProcessingStateManager()
+    val backchannelManager = BackchannelManager()
 
     private val _uiState = MutableStateFlow(
         AppState(
@@ -184,6 +191,9 @@ class OrbitViewModel(
         attachNeuralEmbedderIfReady()
         registerNightlyPaConsolidator()
         (voiceInputController as? com.praxis.orbit.input.HybridVoiceController)?.warmUpLiveVoice()
+        (voiceInputController as? com.praxis.orbit.input.HybridVoiceController)?.onBargeInListener = {
+            ttsController?.stop()
+        }
         initializeEngine()
         observeModelManager()
         observePreferences()
@@ -874,11 +884,14 @@ class OrbitViewModel(
 
             is PromptValidation.Ready -> {
                 trace("onSubmitInput validated: '${validation.text}'")
+                processingStateManager.transitionTo(ProcessingState.UNDERSTANDING_REQUEST)
                 _uiState.update {
                     it.copy(
                         inputText = validation.text,
                         partialTranscript = "",
                         isUnderstanding = true,
+                        processingState = ProcessingState.UNDERSTANDING_REQUEST,
+                        processingMessage = ProcessingMessageResolver.resolveMessage(ProcessingState.UNDERSTANDING_REQUEST),
                         errorMessage = null
                     )
                 }
@@ -899,6 +912,13 @@ class OrbitViewModel(
                         val now = System.currentTimeMillis()
                         val turnMood = MoodDetector.detect(validation.text)
                         if (brainDao != null) {
+                            processingStateManager.transitionTo(ProcessingState.SAVING_CHANGES)
+                            _uiState.update {
+                                it.copy(
+                                    processingState = ProcessingState.SAVING_CHANGES,
+                                    processingMessage = ProcessingMessageResolver.resolveMessage(ProcessingState.SAVING_CHANGES)
+                                )
+                            }
                             withContext(Dispatchers.IO) {
                                 brainDao.upsertSessionCascadeSafe(
                                     BrainSession(
@@ -988,11 +1008,14 @@ class OrbitViewModel(
                                         ttsController?.speak(turnResult.reply)
                                     }
                                 }
+                                processingStateManager.reset()
                                 _uiState.update {
                                     it.copy(
                                         isUnderstanding = false,
                                         inputText = "",
-                                        errorMessage = null
+                                        errorMessage = null,
+                                        processingState = ProcessingState.IDLE,
+                                        processingMessage = null
                                     )
                                 }
                             }
@@ -1035,6 +1058,7 @@ class OrbitViewModel(
                                         ttsController?.speak(spokenSummary)
                                     }
                                 }
+                                processingStateManager.reset()
                                 _uiState.update {
                                     it.copy(
                                         isUnderstanding = false,
@@ -1042,16 +1066,21 @@ class OrbitViewModel(
                                         lastTaskResponse = response,
                                         proposedActions = proposals,
                                         actionStatusMessage = null,
+                                        processingState = ProcessingState.IDLE,
+                                        processingMessage = null,
                                         currentScreen = OrbitScreen.TaskPreview
                                     )
                                 }
                             }
                         }
                     } catch (ex: Exception) {
+                        processingStateManager.transitionTo(ProcessingState.FAILED)
                         _uiState.update {
                             it.copy(
                                 isUnderstanding = false,
-                                errorMessage = "Unable to analyze input: ${ex.message ?: "unexpected error"}"
+                                errorMessage = "Unable to analyze input: ${ex.message ?: "unexpected error"}",
+                                processingState = ProcessingState.FAILED,
+                                processingMessage = "Unable to complete request"
                             )
                         }
                     }

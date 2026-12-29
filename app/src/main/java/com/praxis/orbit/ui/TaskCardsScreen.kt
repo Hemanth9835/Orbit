@@ -9,8 +9,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -162,8 +164,8 @@ fun TaskCardsScreen(
                         .weight(1f),
                     contentAlignment = Alignment.Center
                 ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(text = "📭", fontSize = 32.sp)
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Default.Info, contentDescription = null, tint = OrbitMuted, modifier = Modifier.size(36.dp))
                         Text(text = "No $selectedFilter reminders or tasks", color = OrbitMuted, fontSize = 14.sp)
                     }
                 }
@@ -292,16 +294,16 @@ fun TaskFlashcard(
                 )
 
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "📅 $dateText",
+                        text = "Date: $dateText",
                         color = OrbitMuted,
                         fontSize = 12.sp
                     )
                     Text(
-                        text = "⏰ $timeText",
+                        text = "Time: $timeText",
                         color = OrbitMuted,
                         fontSize = 12.sp
                     )

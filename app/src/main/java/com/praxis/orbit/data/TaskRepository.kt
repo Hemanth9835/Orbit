@@ -26,6 +26,18 @@ class RoomTaskRepository(private val brainDao: BrainDao) : TaskRepository {
 
     override suspend fun saveTask(task: TaskEntity): Long {
         val norm = BrainRepository.normalizeKey(task.title)
+        val existing = brainDao.findActiveCommitmentByTitle(norm)
+        if (existing != null) {
+            brainDao.updateCommitmentDetails(
+                id = existing.id,
+                title = task.title,
+                normTitle = norm,
+                dateIso = task.dateIso ?: existing.dueDateIso,
+                startTime = task.startTime ?: existing.startTime,
+                now = System.currentTimeMillis()
+            )
+            return existing.id
+        }
         val linkedEntityId = brainDao.findActiveEntityByTitle(norm)?.id
         val kind = when (task.actionType) {
             "ALARM" -> BrainCommitmentKind.ALARM

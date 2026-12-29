@@ -9,8 +9,8 @@ import com.praxis.orbit.data.brain.BrainSessionTurn
  * against recent unified `BrainSessionTurn`s within the 4 GB context budget.
  */
 class ContextManager(
-    private val maxTurns: Int = 6,
-    private val maxContextChars: Int = 480
+    private val maxTurns: Int = 8,
+    private val maxContextChars: Int = 2400
 ) {
     private val followUpPrefixes = listOf(
         "make it", "change it", "set it", "move it", "move that",
