@@ -145,7 +145,10 @@ class KbV2PratyushRecallTest {
         )
 
         val kettle = kb.answerDirectly("Did my roommate return my electric kettle?")
-        assertTrue("Expected electric kettle answer, got: $kettle", kettle != null && kettle.contains("electric kettle") && kettle.contains("returned Day 26"))
+        assertTrue(
+            "Expected electric kettle answer with natural date, got: $kettle",
+            kettle != null && kettle.contains("electric kettle") && kettle.contains("returned") && !kettle.contains("Day 26")
+        )
 
         val open = kb.answerDirectly("What is still open between me and Sam?")
         assertTrue("Expected open SQL notes answer, got: $open", open != null && open.contains("SQL notes notebook"))

@@ -46,7 +46,7 @@ class TextToSpeechController(context: Context) : TextToSpeech.OnInitListener {
     private val spokenSentencesInTurn = java.util.Collections.synchronizedList(mutableListOf<String>())
 
     init {
-        warmupNeuralTtsIfReady()
+        // Lazy-load VITS Neural TTS only if Android system TTS fails (saves ~100s MB Native Heap/SwapPss).
     }
 
     fun warmupNeuralTtsIfReady() {
@@ -101,6 +101,8 @@ class TextToSpeechController(context: Context) : TextToSpeech.OnInitListener {
                 )
             }
         } else {
+            // Android system TTS failed; lazily warm up offline VITS neural fallback.
+            warmupNeuralTtsIfReady()
             // If TTS engine fails to initialize, never deadlock call-mode callbacks.
             val cb = pendingProsody?.onAllDone
             pendingProsody = null
