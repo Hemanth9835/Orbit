@@ -1,20 +1,23 @@
 package com.praxis.orbit.execution
 
-import android.content.ActivityNotFoundException
 import android.content.Context
-import android.content.Intent
-import android.provider.AlarmClock
+import com.praxis.orbit.data.RoomTaskRepository
+import com.praxis.orbit.data.TaskDatabase
+import com.praxis.orbit.data.TaskEntity
 import com.praxis.orbit.orchestrator.ProposedTaskAction
 import com.praxis.orbit.productivity.TaskReminderScheduler
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZonedDateTime
 
 /**
- * Reliable alarm executor for ORBIT v2:
- * - Same-day / next-24h alarms: launches Android's system Clock app safely with permission/activity guards.
- * - Future-date alarms (e.g., "6:00 PM on 7th December" > 1 day away): routes to Doze-aware
- *   AlarmManager/Reminder scheduling instead of silently dropping the date.
+ * Reliable end-to-end alarm executor for ORBIT:
+ * 1. Validates proposed alarm details.
+ * 2. Schedules exact alarm via AlarmManager with stable UUID-based identity.
+ * 3. Persists alarm record asynchronously in Room with stable alarmId.
+ * 4. Rolls back (cancels) scheduled alarm if Room persistence fails.
  */
 object AlarmAdapter {
 
@@ -23,49 +26,69 @@ object AlarmAdapter {
         today: LocalDate = LocalDate.now()
     ): Boolean {
         val targetDate = proposal.resolvedDate ?: return false
-        return targetDate.isAfter(today.plusDays(1))
+        return targetDate.isAfter(today)
+    }
+
+    suspend fun launchSetAlarmAsync(
+        context: Context,
+        proposal: ProposedTaskAction,
+        @Suppress("UNUSED_PARAMETER") now: ZonedDateTime = ZonedDateTime.now(ZoneId.systemDefault())
+    ): ActionExecutionResult {
+        val startTime = proposal.resolvedStartTime
+            ?: return ActionExecutionResult.Unavailable("Cannot set alarm: start time is missing.")
+        val targetDate = proposal.resolvedDate ?: now.toLocalDate()
+        val title = proposal.task.title.ifBlank { "Orbit Alarm" }
+        val alarmId = java.util.UUID.randomUUID().toString()
+
+        // 1. Validate & Schedule exact alarm via TaskReminderScheduler with stable alarmId
+        val scheduleResult = TaskReminderScheduler.scheduleAlarmWithId(
+            context = context,
+            title = title,
+            body = "Alarm ringing for $targetDate at $startTime",
+            targetDate = targetDate,
+            targetTime = startTime,
+            alarmId = alarmId,
+            now = now
+        )
+
+        if (!scheduleResult.success) {
+            val reason = scheduleResult.errorMessage ?: "Failed to schedule exact alarm (check exact alarm permission)."
+            return ActionExecutionResult.Unavailable(reason)
+        }
+
+        // 2. Persist alarm record asynchronously in Room database
+        try {
+            val db = TaskDatabase.getInstance(context)
+            val brainDao = db.brainDao()
+            val repo = RoomTaskRepository(brainDao)
+            repo.saveTask(
+                TaskEntity(
+                    title = title,
+                    dateIso = targetDate.toString(),
+                    startTime = startTime.toString(),
+                    durationMinutes = null,
+                    actionType = "ALARM",
+                    status = "PENDING",
+                    createdAtEpochMs = System.currentTimeMillis(),
+                    sourceCalendarEventId = alarmId
+                )
+            )
+        } catch (_: Exception) {
+            // 3. Rollback: Cancel exact scheduled alarm using stable alarmId
+            TaskReminderScheduler.cancelAlarmById(context, alarmId)
+            return ActionExecutionResult.Unavailable("Failed to save alarm to database. Scheduling rolled back.")
+        }
+
+        return ActionExecutionResult.Launched(
+            "Scheduled alarm for \"$title\" on $targetDate at $startTime."
+        )
     }
 
     fun launchSetAlarm(
         context: Context,
         proposal: ProposedTaskAction,
         now: ZonedDateTime = ZonedDateTime.now(ZoneId.systemDefault())
-    ): ActionExecutionResult {
-        val startTime = proposal.resolvedStartTime
-            ?: return ActionExecutionResult.Unavailable("Cannot set alarm: start time is missing.")
-
-        // Android AlarmClock.ACTION_SET_ALARM does not support arbitrary future calendar dates.
-        // Route future-dated alarms to exact local reminder scheduling so the date is never silently lost.
-        if (isFutureDatedAlarm(proposal, now.toLocalDate())) {
-            val targetDate = proposal.resolvedDate!!
-            TaskReminderScheduler.scheduleFor(
-                context = context,
-                title = proposal.task.title,
-                body = "Scheduled alarm for $targetDate at $startTime",
-                targetDate = targetDate,
-                targetTime = startTime,
-                now = now
-            )
-            return ActionExecutionResult.Launched(
-                "Scheduled future alarm reminder for \"${proposal.task.title}\" on $targetDate at $startTime."
-            )
-        }
-
-        val intent = Intent(AlarmClock.ACTION_SET_ALARM).apply {
-            putExtra(AlarmClock.EXTRA_HOUR, startTime.hour)
-            putExtra(AlarmClock.EXTRA_MINUTES, startTime.minute)
-            putExtra(AlarmClock.EXTRA_MESSAGE, proposal.task.title)
-            putExtra(AlarmClock.EXTRA_SKIP_UI, false)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-
-        return try {
-            context.startActivity(intent)
-            ActionExecutionResult.Launched("Opened Clock to set \"${proposal.task.title}\" at $startTime.")
-        } catch (_: ActivityNotFoundException) {
-            ActionExecutionResult.Unavailable("No Clock app found to handle alarm intents.")
-        } catch (se: SecurityException) {
-            ActionExecutionResult.Unavailable("Alarm permission denied by system: ${se.message}")
-        }
+    ): ActionExecutionResult = runBlocking(Dispatchers.IO) {
+        launchSetAlarmAsync(context, proposal, now)
     }
 }

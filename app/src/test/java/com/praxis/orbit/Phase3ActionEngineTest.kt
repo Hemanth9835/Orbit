@@ -116,6 +116,55 @@ class Phase3ActionEngineTest {
     }
 
     @Test
+    fun `AlarmAdapter correctly identifies today, tomorrow, and future dates`() = runTest {
+        val today = LocalDate.of(2026, 12, 1)
+        val orchestrator = ActionOrchestrator(
+            clockNow = { ZonedDateTime.of(today, LocalTime.of(9, 0), ZoneOffset.UTC) }
+        )
+
+        val todayProposal = orchestrator.prepareProposals(
+            TaskResponse(
+                intent = TaskIntent.SET_REMINDER,
+                tasks = listOf(ExtractedTask(title = "Test", rawDateText = "today", startTime = "18:00", actionType = TaskActionType.ALARM)),
+                rawInput = "set an alarm for today at 6 PM"
+            )
+        ).first()
+        assertFalse(AlarmAdapter.isFutureDatedAlarm(todayProposal, today))
+
+        val tomorrowProposal = orchestrator.prepareProposals(
+            TaskResponse(
+                intent = TaskIntent.SET_REMINDER,
+                tasks = listOf(ExtractedTask(title = "Test", rawDateText = "tomorrow", startTime = "18:00", actionType = TaskActionType.ALARM)),
+                rawInput = "set an alarm for tomorrow at 6 PM"
+            )
+        ).first()
+        assertTrue(AlarmAdapter.isFutureDatedAlarm(tomorrowProposal, today))
+
+        val futureProposal = orchestrator.prepareProposals(
+            TaskResponse(
+                intent = TaskIntent.SET_REMINDER,
+                tasks = listOf(ExtractedTask(title = "Test", rawDateText = "7th December", startTime = "18:00", actionType = TaskActionType.ALARM)),
+                rawInput = "set an alarm for 6 PM on 7th December"
+            )
+        ).first()
+        assertTrue(AlarmAdapter.isFutureDatedAlarm(futureProposal, today))
+    }
+
+    @Test
+    fun `TaskReminderScheduler computes correct delay for tomorrow at 18_00`() {
+        val now = ZonedDateTime.of(2026, 12, 1, 9, 0, 0, 0, ZoneId.systemDefault())
+        val tomorrow = LocalDate.of(2026, 12, 2)
+        val targetTime = LocalTime.of(18, 0)
+
+        val delayMinutes = TaskReminderScheduler.computeDelayMinutes(
+            targetDate = tomorrow,
+            targetTime = targetTime,
+            now = now
+        )
+        assertEquals(33L * 60L, delayMinutes)
+    }
+
+    @Test
     fun `AlarmAdapter detects future dates, CalendarAdapter uses UTC all-day bounds, and conflict reader excludes adjacent slots`() = runTest {
         val today = LocalDate.of(2026, 12, 1)
         val orchestrator = ActionOrchestrator(

@@ -1,6 +1,9 @@
 package com.praxis.orbit.models
 
+import com.praxis.orbit.data.TaskEntity
+import com.praxis.orbit.intelligence.ProcessingState
 import com.praxis.orbit.modelmanager.ModelInstallState
+import com.praxis.orbit.models.TaskResponse
 import com.praxis.orbit.orchestrator.ProposedTaskAction
 
 enum class ModelStatus {
@@ -78,7 +81,10 @@ data class AppState(
     val morningCallMinute: Int = 30,
     val preferredBackend: String = "GPU",
     val speculativeDecodingEnabled: Boolean = false,
-    val preferredModelTier: String = "E2B_GPU"
+    val preferredModelTier: String = "E2B_GPU",
+    val tasks: List<TaskEntity> = emptyList(),
+    val processingState: ProcessingState = ProcessingState.IDLE,
+    val processingMessage: String? = null
 ) {
     /**
      * Live preview text shown to the user before submitting for task extraction.

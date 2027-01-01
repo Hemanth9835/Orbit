@@ -147,7 +147,13 @@ class StreamingByokSLMEngine(
         userInput: String,
         memoryContext: String,
         conversationHistory: String
-    ): String = converseStreaming(userInput, memoryContext) {}
+    ): String {
+        val combinedContext = buildString {
+            if (memoryContext.isNotBlank()) append(memoryContext).append("\n\n")
+            if (conversationHistory.isNotBlank()) append("Recent Conversation:\n").append(conversationHistory)
+        }.trim()
+        return converseStreaming(userInput, combinedContext) {}
+    }
 
     override suspend fun converseInCall(
         userName: String,

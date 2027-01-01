@@ -94,15 +94,19 @@ object AgentToolRouter {
         val explicitScheduleSignals = listOf(
             "set alarm", "set an alarm", "create an alarm", "create alarm", "wake me",
             "remind me", "set reminder", "set a reminder", "schedule ", "add to calendar",
-            "create event", "set a calendar", "meeting", "appointment", "meet "
+            "create event", "set a calendar", "meeting", "appointment", "meet ",
+            "keep an alarm", "put an alarm", "make an alarm", "alarm at", "alarm for"
         )
         val hasImperativeBook = Regex("""\bbook\s+(?:a|an|the|my)?\s*(?:meeting|appointment|flight|train|cab|table|ticket|dentist|doctor|slot)\b""")
             .containsMatchIn(lower)
-        val hasStandaloneAlarmCommand = Regex("""\balarm\b""").containsMatchIn(lower) && !isQuestion && !lower.contains("alarm clock") && !lower.contains("didn't ring")
-        if (!isQuestion && (explicitScheduleSignals.any { lower.contains(it) } || hasImperativeBook || hasStandaloneAlarmCommand)) {
+        val isAlarmDiagnosticQuestion = lower.startsWith("why ") || lower.startsWith("did ") || lower.startsWith("how ") || lower.startsWith("when ") || lower.startsWith("is ")
+        val hasStandaloneAlarmCommand = Regex("""\balarm\b""").containsMatchIn(lower) && !isAlarmDiagnosticQuestion && !lower.contains("alarm clock") && !lower.contains("didn't ring")
+        val hasReminderCommand = Regex("""\bremind(?:er)?\b""").containsMatchIn(lower) && !isAlarmDiagnosticQuestion
+        val hasScheduleCommand = Regex("""\bschedule\b""").containsMatchIn(lower) && !isAlarmDiagnosticQuestion
+        if (explicitScheduleSignals.any { lower.contains(it) } || hasImperativeBook || hasStandaloneAlarmCommand || hasReminderCommand || hasScheduleCommand) {
             return SpecialistRoute.SCHEDULE_ACTION
         }
-        if (!isQuestion && lower.startsWith("call ") && hasTimeOrDate) {
+        if (lower.startsWith("call ") && hasTimeOrDate) {
             return SpecialistRoute.SCHEDULE_ACTION
         }
 

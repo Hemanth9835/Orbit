@@ -27,8 +27,11 @@ class Phase1FixesTest {
         val fakeRepo = object : com.praxis.orbit.data.TaskRepository {
             override suspend fun saveTask(task: com.praxis.orbit.data.TaskEntity) = 1L
             override suspend fun getAllTasks() = emptyList<com.praxis.orbit.data.TaskEntity>()
+            override fun observeAllTasks() = kotlinx.coroutines.flow.flowOf(emptyList<com.praxis.orbit.data.TaskEntity>())
             override suspend fun getCommittedTasksForDate(dateIso: String) = emptyList<com.praxis.orbit.data.TaskEntity>()
             override suspend fun updateTaskStatus(taskId: Long, status: String) {}
+            override suspend fun deleteTask(taskId: Long) {}
+            override suspend fun updateTaskDetails(taskId: Long, title: String, dateIso: String?, startTime: String?) {}
             override suspend fun deleteAllTasks() {}
         }
         val orchWithRepo = ActionOrchestrator(

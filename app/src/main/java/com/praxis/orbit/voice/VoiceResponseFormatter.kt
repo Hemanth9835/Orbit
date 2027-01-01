@@ -31,7 +31,8 @@ object VoiceResponseFormatter {
                     ?.takeIf { !it.equals("today", ignoreCase = true) }
                     ?.let { " on $it" }
                     ?: ""
-                "set alarm${timePart}${alarmDatePart}"
+                val titlePart = if (task.title.isNotBlank() && !task.title.equals("Alarm", ignoreCase = true)) " to ${task.title}" else ""
+                "set alarm${timePart}${alarmDatePart}${titlePart}"
             }
             TaskActionType.CALENDAR_EVENT -> {
                 val atTime = task.startTime?.let { " at $it" } ?: ""

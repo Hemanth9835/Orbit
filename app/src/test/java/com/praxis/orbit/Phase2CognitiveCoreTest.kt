@@ -201,6 +201,42 @@ class Phase2CognitiveCoreTest {
     }
 
     @Test
+    fun `alarm request does not trigger memory retrieval or leak private vault data`() = runTest {
+        val brainDao = FakeBrainDao()
+        val coordinator = OrbitChiefOfStaff(
+            actionOrchestrator = ActionOrchestrator(),
+            brainDao = brainDao
+        )
+        val mockEngine = MockSLMEngine()
+
+        brainDao.insertRhythm(
+            com.praxis.orbit.data.brain.BrainRhythm(
+                key = "sleep_window",
+                category = "TIME_ANCHOR",
+                valueText = "Sleeps 11 PM to 7 AM",
+                updatedAt = System.currentTimeMillis()
+            )
+        )
+
+        val result = coordinator.handleTurn(
+            rawUserInput = "Hey Orbit, set an alarm for tomorrow at 7 PM to get groceries",
+            resolvedInputForAction = "Hey Orbit, set an alarm for tomorrow at 7 PM to get groceries",
+            slmEngine = mockEngine,
+            sessionId = "s_privacy_test"
+        )
+
+        assertTrue(result is ChiefOfStaffResult.ActionProposals)
+        val proposals = (result as ChiefOfStaffResult.ActionProposals)
+        val task = proposals.response.tasks.first()
+        assertEquals("Get groceries", task.title)
+        assertEquals("19:00", task.startTime)
+        assertEquals("tomorrow", task.rawDateText)
+        assertEquals(TaskActionType.ALARM, task.actionType)
+        assertFalse(proposals.spokenSummary.contains("Sleeps"))
+        assertFalse(proposals.spokenSummary.contains("Rhythms"))
+    }
+
+    @Test
     fun `MemoryWriteGate prevents question self-poisoning and substring false positives`() {
         assertNull(MemoryWriteGate.evaluate("What is my Wi-Fi password?"))
         assertNull(MemoryWriteGate.evaluate("Who is my landlord?"))

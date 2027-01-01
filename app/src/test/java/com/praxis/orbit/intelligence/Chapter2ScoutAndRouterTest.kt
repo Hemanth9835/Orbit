@@ -96,4 +96,16 @@ class Chapter2ScoutAndRouterTest {
             SemanticIntentRouter.classifyFastPhoneQueryOrNull("remind me tomorrow at 8:30 AM")
         )
     }
+
+    @Test
+    fun `alarm requests with polite phrasing route to schedule action and bypass private memory`() {
+        val route1 = AgentToolRouter.route("Can you keep an alarm at 7 PM tomorrow so as to get groceries?")
+        assertEquals(SpecialistRoute.SCHEDULE_ACTION, route1)
+
+        val route2 = AgentToolRouter.route("Set an alarm tomorrow at 7 PM to get groceries")
+        assertEquals(SpecialistRoute.SCHEDULE_ACTION, route2)
+
+        val route3 = AgentToolRouter.route("Remind me to call Mom tomorrow at 10 AM")
+        assertEquals(SpecialistRoute.SCHEDULE_ACTION, route3)
+    }
 }
