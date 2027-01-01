@@ -119,6 +119,7 @@ class OrbitViewModel(
     private val contextManager = ContextManager()
     val processingStateManager = ProcessingStateManager()
     val backchannelManager = BackchannelManager()
+    private val executedActionIds = java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
     private val _uiState = MutableStateFlow(
         AppState(
@@ -1189,12 +1190,20 @@ class OrbitViewModel(
 
     fun onLaunchAlarm(index: Int) {
         val target = _uiState.value.proposedActions.getOrNull(index) ?: return
+        if (target.status == ProposalStatus.EXECUTED || executedActionIds.contains(target.actionId)) {
+            trace("onLaunchAlarm[$index] ignored: actionId=${target.actionId} already executed.")
+            return
+        }
+        executedActionIds.add(target.actionId)
+
         when (val gate = actionOrchestrator.evaluateExecutionGate(target, userApproved = true)) {
             is com.praxis.orbit.orchestrator.PolicyDecision.NeedsClarification -> {
+                executedActionIds.remove(target.actionId)
                 updateProposalAt(index, target.copy(policyNote = gate.reason), gate.reason)
                 return
             }
             is com.praxis.orbit.orchestrator.PolicyDecision.Denied -> {
+                executedActionIds.remove(target.actionId)
                 updateProposalAt(index, target.copy(policyNote = gate.reason), gate.reason)
                 return
             }
@@ -1213,6 +1222,7 @@ class OrbitViewModel(
                     }
                     is ActionExecutionResult.Unavailable -> {
                         trace("onLaunchAlarm[$index] -> Unavailable: ${res.reason}")
+                        executedActionIds.remove(target.actionId)
                         updated = actionOrchestrator.recordExecutionFailure(updated, res.reason)
                         res.reason
                     }

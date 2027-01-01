@@ -30,7 +30,8 @@ data class ProposedTaskAction(
     val persistedId: Long? = null,
     val workflowState: WorkflowState = WorkflowState.PROPOSED,
     val policyNote: String? = null,
-    val riskTier: ActionRiskTier = ActionRiskTier.EXTERNAL_SIDE_EFFECT
+    val riskTier: ActionRiskTier = ActionRiskTier.EXTERNAL_SIDE_EFFECT,
+    val actionId: String = java.util.UUID.randomUUID().toString()
 ) {
     val canLaunchCalendar: Boolean
         get() = task.actionType == TaskActionType.CALENDAR_EVENT &&

@@ -21,6 +21,7 @@ import com.praxis.orbit.MainActivity
 import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalTime
+import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.util.concurrent.TimeUnit
 
@@ -40,7 +41,10 @@ internal object ReminderNotificationHelper {
                 TaskReminderWorker.CHANNEL_ID,
                 "Orbit Task Reminders",
                 NotificationManager.IMPORTANCE_HIGH
-            )
+            ).apply {
+                enableVibration(true)
+                setSound(android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_ALARM), null)
+            }
             manager.createNotificationChannel(channel)
         }
 
@@ -54,12 +58,18 @@ internal object ReminderNotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val alarmSound = android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_ALARM)
+            ?: android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_NOTIFICATION)
+
         val notification = NotificationCompat.Builder(context, TaskReminderWorker.CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_popup_reminder)
             .setContentTitle(title)
             .setContentText(body)
             .setContentIntent(contentPendingIntent)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setSound(alarmSound)
+            .setVibrate(longArrayOf(0, 500, 250, 500, 250, 500))
             .setAutoCancel(true)
             .build()
 
@@ -102,9 +112,24 @@ class TaskReminderWorker(
     }
 }
 
+data class AlarmScheduleResult(
+    val triggerAtMillis: Long,
+    val requestCode: Int,
+    val success: Boolean,
+    val errorMessage: String? = null
+)
+
 object TaskReminderScheduler {
 
     private val DEFAULT_DATE_ONLY_REMINDER_TIME: LocalTime = LocalTime.of(9, 0)
+
+    fun computeExactTimestamp(
+        targetDate: LocalDate,
+        targetTime: LocalTime,
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): Long {
+        return ZonedDateTime.of(targetDate, targetTime, zoneId).toInstant().toEpochMilli()
+    }
 
     fun computeDelayMinutes(
         targetDate: LocalDate?,
@@ -117,7 +142,6 @@ object TaskReminderScheduler {
                 Duration.between(now, targetZoned).toMinutes().coerceAtLeast(1L)
             }
             targetDate != null -> {
-                // Date-only reminder ("Remind me tomorrow") schedules for 09:00 on that date, NOT 15 min from now!
                 val targetZoned = targetDate.atTime(DEFAULT_DATE_ONLY_REMINDER_TIME).atZone(now.zone)
                 val effective = if (targetZoned.isAfter(now)) targetZoned else now.plusMinutes(15)
                 Duration.between(now, effective).toMinutes().coerceAtLeast(1L)
@@ -133,52 +157,96 @@ object TaskReminderScheduler {
         }
     }
 
-    fun schedule(context: Context, title: String, body: String, delayMinutes: Long = 15L) {
+    fun scheduleAlarmWithId(
+        context: Context,
+        title: String,
+        body: String,
+        targetDate: LocalDate,
+        targetTime: LocalTime,
+        alarmId: String,
+        now: ZonedDateTime = ZonedDateTime.now(ZoneId.systemDefault())
+    ): AlarmScheduleResult {
         val safeContext = context.applicationContext
-        val clampedDelay = delayMinutes.coerceAtLeast(0L)
-        val triggerAtMillis = System.currentTimeMillis() + clampedDelay * 60_000L
+        val triggerAtMillis = computeExactTimestamp(targetDate, targetTime, now.zone)
+        val requestCode = Math.abs(alarmId.hashCode())
 
-        // Prefer AlarmManager setAndAllowWhileIdle for Doze-resilient timing; fall back to WorkManager if unavailable
+        if (triggerAtMillis <= System.currentTimeMillis()) {
+            return AlarmScheduleResult(triggerAtMillis, requestCode, false, "Alarm time is in the past.")
+        }
+
         val alarmManager = safeContext.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
         if (alarmManager != null) {
+            val hasExact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || alarmManager.canScheduleExactAlarms()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !hasExact) {
+                return AlarmScheduleResult(triggerAtMillis, requestCode, false, "Exact alarm permission required in system settings.")
+            }
+
             val intent = Intent(safeContext, OrbitReminderAlarmReceiver::class.java).apply {
                 putExtra(TaskReminderWorker.KEY_TITLE, title)
                 putExtra(TaskReminderWorker.KEY_BODY, body)
+                putExtra("alarm_id", alarmId)
             }
-            val requestCode = ((title.hashCode().toLong() xor triggerAtMillis) and 0x7FFFFFFF).toInt()
             val pending = PendingIntent.getBroadcast(
                 safeContext,
                 requestCode,
                 intent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
-            val hasExact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || alarmManager.canScheduleExactAlarms()
-            val scheduledAlarm = runCatching {
-                if (hasExact) {
-                    alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pending)
-                } else {
-                    alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pending)
-                }
+
+            val showIntent = PendingIntent.getActivity(
+                safeContext,
+                requestCode,
+                Intent(safeContext, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val alarmClockInfo = AlarmManager.AlarmClockInfo(triggerAtMillis, showIntent)
+
+            val scheduled = runCatching {
+                alarmManager.setAlarmClock(alarmClockInfo, pending)
                 true
             }.getOrDefault(false)
-            com.praxis.orbit.telemetry.OrbitEvalLogger.log(
-                safeContext,
-                "TASK_REMINDER_SCHEDULED | title=\"$title\" | delayMin=$clampedDelay | exact=$hasExact | ok=$scheduledAlarm"
-            )
-            if (scheduledAlarm) return
+
+            return AlarmScheduleResult(triggerAtMillis, requestCode, scheduled, if (scheduled) null else "AlarmManager scheduling failed.")
         }
 
-        val data = Data.Builder()
-            .putString(TaskReminderWorker.KEY_TITLE, title)
-            .putString(TaskReminderWorker.KEY_BODY, body)
-            .build()
+        return AlarmScheduleResult(triggerAtMillis, requestCode, false, "AlarmManager service unavailable.")
+    }
 
-        val request = OneTimeWorkRequestBuilder<TaskReminderWorker>()
-            .setInitialDelay(clampedDelay, TimeUnit.MINUTES)
-            .setInputData(data)
-            .build()
+    fun cancelAlarmById(context: Context, alarmId: String) {
+        val safeContext = context.applicationContext
+        val alarmManager = safeContext.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+        val requestCode = Math.abs(alarmId.hashCode())
+        val intent = Intent(safeContext, OrbitReminderAlarmReceiver::class.java)
+        val pending = PendingIntent.getBroadcast(
+            safeContext,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        runCatching { alarmManager.cancel(pending) }
+    }
 
-        WorkManager.getInstance(safeContext).enqueue(request)
+    fun schedule(context: Context, title: String, body: String, delayMinutes: Long = 15L) {
+        val now = ZonedDateTime.now()
+        val targetDate = now.toLocalDate()
+        val targetTime = now.toLocalTime().plusMinutes(delayMinutes)
+        val alarmId = java.util.UUID.randomUUID().toString()
+        val res = scheduleAlarmWithId(context, title, body, targetDate, targetTime, alarmId, now)
+        if (!res.success) {
+            val data = Data.Builder()
+                .putString(TaskReminderWorker.KEY_TITLE, title)
+                .putString(TaskReminderWorker.KEY_BODY, body)
+                .build()
+
+            val request = OneTimeWorkRequestBuilder<TaskReminderWorker>()
+                .setInitialDelay(delayMinutes.coerceAtLeast(0L), TimeUnit.MINUTES)
+                .setInputData(data)
+                .build()
+
+            WorkManager.getInstance(context.applicationContext).enqueue(request)
+        }
     }
 
     fun scheduleFor(
@@ -189,8 +257,10 @@ object TaskReminderScheduler {
         targetTime: LocalTime?,
         now: ZonedDateTime = ZonedDateTime.now()
     ): Long {
-        val delayMinutes = computeDelayMinutes(targetDate, targetTime, now)
-        schedule(context = context, title = title, body = body, delayMinutes = delayMinutes)
-        return delayMinutes
+        if (targetDate != null && targetTime != null) {
+            val alarmId = java.util.UUID.randomUUID().toString()
+            scheduleAlarmWithId(context, title, body, targetDate, targetTime, alarmId, now)
+        }
+        return computeDelayMinutes(targetDate, targetTime, now)
     }
 }

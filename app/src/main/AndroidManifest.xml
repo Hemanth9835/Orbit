@@ -126,6 +126,10 @@
             android:name=".call.OrbitCallRingService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
+        <service
+            android:name=".productivity.OrbitAlarmRingingService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
         <receiver
             android:name=".productivity.OrbitReminderAlarmReceiver"
             android:exported="false" />

@@ -477,7 +477,6 @@ fun HomeScreen(
     val navItems = listOf(
         NavDestination("Assistant", Icons.Default.Call),
         NavDestination("Memory", Icons.Default.Lock),
-        NavDestination("Overview", Icons.Default.Info),
         NavDestination("Tasks", Icons.Default.Check),
         NavDestination("Profile", Icons.Default.Person)
     )
@@ -632,16 +631,7 @@ fun HomeScreen(
                     )
                 }
 
-                2 -> Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 14.dp, vertical = 12.dp)
-                ) {
-                    TodayTabSection()
-                }
-
-                3 -> TaskCardsScreen(
+                2 -> TaskCardsScreen(
                     tasks = state.tasks,
                     onMarkCompleted = onMarkCompleted,
                     onDeleteTask = onDeleteTask,
@@ -814,12 +804,17 @@ private fun AskTabSection(
                         color = OrbitMintDark,
                         strokeWidth = 3.dp
                     )
-                } else {
+                } else if (isListening) {
                     Icon(
-                        imageVector = if (isListening) Icons.Default.Close else Icons.Default.Call,
-                        contentDescription = "Voice Interaction",
-                        tint = if (isListening) Color.White else OrbitMintDark,
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Stop Voice",
+                        tint = Color.White,
                         modifier = Modifier.size(36.dp)
+                    )
+                } else {
+                    Text(
+                        text = "🎤",
+                        fontSize = 36.sp
                     )
                 }
             }
@@ -830,7 +825,7 @@ private fun AskTabSection(
                     state.isUnderstanding -> "Understanding..."
                     !state.processingMessage.isNullOrBlank() -> state.processingMessage
                     preview.isNotBlank() -> "\"$preview\""
-                    else -> "Tap to speak with Orbit"
+                    else -> "Tap the microphone button to speak with Orbit."
                 },
                 color = if (isListening) OrbitMint else OrbitMuted,
                 fontSize = 14.sp,
